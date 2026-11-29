@@ -31,13 +31,18 @@ constexpr uint8_t PIN_OFFER_COUNT = 40;
 #endif
 
 // Pins the chip can use that the UI doesn't offer: they hold the USB port,
-// the serial console or the Ethernet, or the board boots wrongly with them.
+// the serial console or the Ethernet, power the flash, or the board boots
+// wrongly with them.  Each chip's list keeps its selects as they were before
+// the device sent them (the pinMaps the web UI had).
 inline bool pinAvoided(uint8_t pin, bool output) {
 #if defined(CONFIG_IDF_TARGET_ESP32S2)
-  // GPIO0 and 45 are strapping pins, 19 and 20 the USB port.
-  return pin == 0 || pin == 19 || pin == 20 || pin == 45;
+  // GPIO0 and 45 are strapping pins, 19 and 20 the USB port, and 26 the
+  // PSRAM's chip select, which the IDF only reserves with PSRAM fitted.
+  (void)output;
+  return pin == 0 || pin == 19 || pin == 20 || pin == 26 || pin == 45;
 #elif defined(CONFIG_IDF_TARGET_ESP32S3)
   // The USB port.
+  (void)output;
   return pin == 19 || pin == 20;
 #elif defined(CONFIG_IDF_TARGET_ESP32C3)
   // GPIO11 powers the flash on many modules.  18 and 19 are the USB port and
@@ -46,16 +51,22 @@ inline bool pinAvoided(uint8_t pin, bool output) {
   return output ? pin == 21 : (pin >= 18 && pin <= 20);
 #elif defined(CONFIG_IDF_TARGET_ESP32C5)
   // UART0, the USB port and the flash.
+  (void)output;
   return pin >= 13 && pin <= 22;
+#elif defined(CONFIG_IDF_TARGET_ESP32C6)
+  // GPIO27 powers the flash (VDD_SPI) on many modules.
+  (void)output;
+  return pin == 27;
 #elif defined(CONFIG_IDF_TARGET_ESP32P4)
   // The C6's SDIO link (14-19, 54), USB Serial/JTAG (24, 25), Ethernet
   // (28-31, 34, 35, 49-52), UART0 (37, 38) and the strapping pins (34-38).
+  (void)output;
   return (pin >= 14 && pin <= 19) || pin == 24 || pin == 25 || (pin >= 28 && pin <= 31) ||
     (pin >= 34 && pin <= 38) || (pin >= 49 && pin <= 52) || pin == 54;
 #else
+  // GPIO20 is only bonded out on a few packages.
   (void)output;
-  (void)pin;
-  return false;
+  return pin == 20;
 #endif
 }
 
@@ -74,6 +85,20 @@ inline pin_offer_t offeredPins(pin_usable_t chipUsable) {
   return offer;
 }
 
+// Appends the pin, and ":code" when code isn't 0, comma separated.  False
+// when it doesn't fit; buf then ends after the last pin that did.
+inline bool appendPin(char *buf, size_t size, size_t &len, uint8_t pin, char code) {
+  const char *sep = len ? "," : "";
+  const int n = code ? snprintf(buf + len, size - len, "%s%u:%c", sep, pin, code)
+                     : snprintf(buf + len, size - len, "%s%u", sep, pin);
+  if(n < 0 || (size_t)n >= size - len) {
+    buf[len] = '\0';
+    return false;
+  }
+  len += n;
+  return true;
+}
+
 // The pins of the mask as the header sends them: "0,1,4".  Returns false
 // when buf is too small; it then holds as many as fit.
 inline bool writePinList(char *buf, size_t size, uint64_t mask) {
@@ -81,13 +106,7 @@ inline bool writePinList(char *buf, size_t size, uint64_t mask) {
   if(size == 0) return false;
   buf[0] = '\0';
   for(uint8_t pin = 0; pin < 64; pin++) {
-    if(!(mask & (1ULL << pin))) continue;
-    const int n = snprintf(buf + len, size - len, len ? ",%u" : "%u", pin);
-    if(n < 0 || (size_t)n >= size - len) {
-      buf[len] = '\0';
-      return false;
-    }
-    len += n;
+    if((mask & (1ULL << pin)) && !appendPin(buf, size, len, pin, 0)) return false;
   }
   return true;
 }
@@ -100,13 +119,7 @@ inline bool writeBootPins(char *buf, size_t size) {
   buf[0] = '\0';
   for(uint8_t pin = 0; pin < PIN_OFFER_COUNT; pin++) {
     const char code = bootPinCode(pin);
-    if(!code) continue;
-    const int n = snprintf(buf + len, size - len, len ? ",%u:%c" : "%u:%c", pin, code);
-    if(n < 0 || (size_t)n >= size - len) {
-      buf[len] = '\0';
-      return false;
-    }
-    len += n;
+    if(code && !appendPin(buf, size, len, pin, code)) return false;
   }
   return true;
 }

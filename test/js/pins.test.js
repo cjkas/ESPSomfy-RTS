@@ -14,14 +14,15 @@ const HEADERS = {
         outputPins: range(0, 33).filter((p) => !(p >= 6 && p <= 11) && ![20, 24, 28, 29, 30, 31].includes(p)).join(','),
         bootPins: '0:d,2:h,12:f'
     },
-    // The C3: flash on 11-17, USB on 18 and 19 and UART0 on 20 and 21.
+    // The C3: flash on 12-17, GPIO11 avoided, USB on 18 and 19 and UART0 on 20 and 21.
     c3: {
         inputPins: range(0, 10).concat([21]).join(','),
         outputPins: range(0, 10).concat([18, 19, 20]).join(','),
         bootPins: '8:l,9:d'
     },
     c6: { inputPins: range(0, 23).join(','), outputPins: range(0, 23).join(','), bootPins: '8:l,9:d' },
-    p4: { inputPins: '2,3,27,32,33,35,46', outputPins: '2,3,27,32,33,35,46', bootPins: '35:d' }
+    // Part of the P4's: 35 is a strapping pin it avoids.
+    p4: { inputPins: '2,3,27,32,33,46', outputPins: '2,3,27,32,33,46', bootPins: '35:d' }
 };
 // transceiver_config_t::load()'s defaults for the original ESP32.
 const esp32Defaults = { SCKPin: 18, CSNPin: 5, MOSIPin: 23, MISOPin: 19, TXPin: 13, RXPin: 35 };
@@ -55,18 +56,20 @@ test('the ESP32 never offers its flash pins, and 34-39 only for inputs', () => {
     assert.ok(!esp32.offered('inout').includes(35));
 });
 
-test('firmware that sends no pins offers 0-39 and warns of nothing', () => {
+test('firmware that sends no pins gets the original ESP32 pins and no warnings', () => {
     const old = new DevicePins({ chipModel: 'c3' });
-    assert.equal(old.known, false);
-    assert.deepEqual(old.offered('out'), range(0, 39));
+    assert.equal(old.fromDevice, false);
+    // As the ESP32 header would send them.
+    const esp32 = pins('esp32');
+    for (const type of ['inout', 'input', 'out']) assert.deepEqual(old.offered(type), esp32.offered(type), type);
     assert.deepEqual(old.radioWarnings(Object.assign({}, esp32Defaults, { RXPin: 12 })), []);
-    assert.deepEqual(new DevicePins(undefined).offered('input'), range(0, 39));
+    assert.deepEqual(new DevicePins(undefined).offered('input'), esp32.offered('input'));
 });
 
 test('the recorded S3 header offers its pins and has its strapping pins', () => {
     const header = sync.map((f) => f.d && f.d.h).find((h) => h);
     const s3 = new DevicePins({ inputPins: header.gi, outputPins: header.go, bootPins: header.gb });
-    assert.ok(s3.known);
+    assert.ok(s3.fromDevice);
     assert.ok(!s3.offered('out').includes(19));
     assert.ok(s3.offered('inout').includes(12));
     assert.equal(s3.radioWarnings({ SCKPin: 12, CSNPin: 10, MOSIPin: 11, MISOPin: 13, TXPin: 45, RXPin: 14 }).length, 1);
@@ -108,6 +111,15 @@ test('MISO and TX warn, the pins the radio only reads do not', () => {
 });
 
 test('a shared RX and TX pin warns once', () => {
-    const p4 = { SCKPin: 27, CSNPin: 46, MOSIPin: 32, MISOPin: 33, TXPin: 35, RXPin: 35 };
+    // GPIO9 is offered on the C3, and a strapping pin.
+    const c3 = { SCKPin: 4, CSNPin: 7, MOSIPin: 6, MISOPin: 5, TXPin: 9, RXPin: 9 };
+    assert.ok(pins('c3').offered('out').includes(9));
+    assert.equal(pins('c3').radioWarnings(c3).length, 1);
+});
+
+test('the P4 warns of its strapping pin even though it no longer offers it', () => {
+    // A config saved before the device sent its pins.
+    const p4 = { SCKPin: 27, CSNPin: 46, MOSIPin: 32, MISOPin: 33, TXPin: 2, RXPin: 35 };
+    assert.ok(!pins('p4').offered('input').includes(35));
     assert.equal(pins('p4').radioWarnings(p4).length, 1);
 });

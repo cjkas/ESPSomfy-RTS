@@ -7,11 +7,11 @@
 void setUp() {}
 void tearDown() {}
 
-// What chipPinUsable() says on an ESP32 without PSRAM: GPIO0-39 less 20, 24
-// and 28-31, which it doesn't have, and the flash on 6-11; 34-39 are input
-// only.
+// What chipPinUsable() says on an ESP32 without PSRAM: GPIO0-39 less 24 and
+// 28-31, which it doesn't have (the IDF counts 20 as a pin), and the flash
+// on 6-11; 34-39 are input only.
 static bool esp32Chip(uint8_t pin, bool output) {
-  if(pin >= 40 || pin == 20 || pin == 24 || (pin >= 28 && pin <= 31)) return false;
+  if(pin >= 40 || pin == 24 || (pin >= 28 && pin <= 31)) return false;
   if(pin >= 6 && pin <= 11) return false;
   return !(output && pin >= 34);
 }
@@ -21,21 +21,24 @@ static bool allPins(uint8_t, bool) { return true; }
 static void test_the_esp32_has_40_pins() {
   TEST_ASSERT_EQUAL_UINT8(40, PIN_OFFER_COUNT);
 }
-static void test_the_esp32_avoids_nothing_the_chip_allows() {
+static void test_the_esp32_avoids_only_gpio20() {
   for(uint8_t pin = 0; pin < PIN_OFFER_COUNT; pin++) {
-    TEST_ASSERT_FALSE(pinAvoided(pin, false));
-    TEST_ASSERT_FALSE(pinAvoided(pin, true));
+    TEST_ASSERT_EQUAL(pin == 20, pinAvoided(pin, false));
+    TEST_ASSERT_EQUAL(pin == 20, pinAvoided(pin, true));
   }
 }
-static void test_the_offer_follows_the_chip() {
+// The web UI's pinMaps for the ESP32 (#145): no 6-11, 20, 24 or 28-31, and
+// 34-39 for inputs only.
+static void test_the_esp32_offers_what_the_ui_offered() {
   const pin_offer_t offer = offeredPins(esp32Chip);
   for(uint8_t pin = 0; pin < PIN_OFFER_COUNT; pin++) {
-    TEST_ASSERT_EQUAL_MESSAGE(esp32Chip(pin, false), (offer.inputs >> pin) & 1, "input");
-    TEST_ASSERT_EQUAL_MESSAGE(esp32Chip(pin, true), (offer.outputs >> pin) & 1, "output");
+    const bool gone = (pin >= 6 && pin <= 11) || pin == 20 || pin == 24 || (pin >= 28 && pin <= 31);
+    TEST_ASSERT_EQUAL_MESSAGE(!gone, (offer.inputs >> pin) & 1, "input");
+    TEST_ASSERT_EQUAL_MESSAGE(!gone && pin < 34, (offer.outputs >> pin) & 1, "output");
   }
   // Nothing past the chip's last pin.
   TEST_ASSERT_TRUE((offer.inputs >> PIN_OFFER_COUNT) == 0);
-  TEST_ASSERT_TRUE(offeredPins(allPins).inputs == (1ULL << PIN_OFFER_COUNT) - 1);
+  TEST_ASSERT_TRUE(offeredPins(allPins).inputs == (((1ULL << PIN_OFFER_COUNT) - 1) & ~(1ULL << 20)));
 }
 static void test_an_empty_offer_is_an_empty_list() {
   char buf[8] = "x";
@@ -76,8 +79,8 @@ static void test_codes_and_texts_agree() {
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_the_esp32_has_40_pins);
-  RUN_TEST(test_the_esp32_avoids_nothing_the_chip_allows);
-  RUN_TEST(test_the_offer_follows_the_chip);
+  RUN_TEST(test_the_esp32_avoids_only_gpio20);
+  RUN_TEST(test_the_esp32_offers_what_the_ui_offered);
   RUN_TEST(test_an_empty_offer_is_an_empty_list);
   RUN_TEST(test_the_list_is_comma_separated_in_order);
   RUN_TEST(test_every_pin_of_the_largest_chip_fits);

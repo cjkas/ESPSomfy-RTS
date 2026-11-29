@@ -8,11 +8,11 @@
 class DevicePins {
     constructor(header) {
         const h = header || {};
-        // Firmware before these fields offers every pin of the original
-        // ESP32 and warns of nothing.
-        this.known = typeof h.inputPins === 'string' && h.inputPins.length > 0;
-        this.inputs = DevicePins.parseList(h.inputPins);
-        this.outputs = DevicePins.parseList(h.outputPins);
+        // Firmware from before these fields gets the original ESP32's pins
+        // and no warnings.
+        this.fromDevice = typeof h.inputPins === 'string' && h.inputPins.length > 0;
+        this.inputs = this.fromDevice ? DevicePins.parseList(h.inputPins) : DevicePins.ESP32_INPUTS;
+        this.outputs = this.fromDevice ? DevicePins.parseList(h.outputPins) : DevicePins.ESP32_OUTPUTS;
         this.boot = DevicePins.parseBoot(h.bootPins);
     }
     // "0,1,4" as [0, 1, 4].
@@ -34,7 +34,6 @@ class DevicePins {
     // The pins a select offers, in order: 'input', 'out', or 'inout' for a
     // pin that must be both.
     offered(type) {
-        if (!this.known) return Array.from({ length: 40 }, (_, i) => i);
         const wantIn = type.includes('in');
         const wantOut = type.includes('out');
         const all = new Set(this.inputs.concat(this.outputs));
@@ -54,6 +53,11 @@ class DevicePins {
         return warnings;
     }
 }
+// The original ESP32's pins, for firmware that doesn't send them: no flash
+// (6-11), no 20, 24 or 28-31, and 34-39 input only.
+DevicePins.ESP32_INPUTS = Array.from({ length: 40 }, (_, i) => i)
+    .filter((p) => !(p >= 6 && p <= 11) && ![20, 24, 28, 29, 30, 31].includes(p));
+DevicePins.ESP32_OUTPUTS = DevicePins.ESP32_INPUTS.filter((p) => p < 34);
 // By the codes in src/BootPins.h.
 DevicePins.EFFECTS = {
     d: 'Held low, it starts the download mode instead of the firmware: move it to another pin.',

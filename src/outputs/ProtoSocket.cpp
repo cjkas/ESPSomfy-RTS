@@ -83,13 +83,15 @@ static void writeHeader(ProtoWriter &w) {
   w.add(proto_field_t::connType, net.connTypeName());
   // The pins the UI's selects offer (PinOffer.h).
   const pin_offer_t offer = offeredPins(chipPinUsable);
+  // A list that doesn't fit goes out cut short, so the UI offers fewer pins.
   char pins[PIN_LIST_SIZE];
-  writePinList(pins, sizeof(pins), offer.inputs);
+  bool fits = writePinList(pins, sizeof(pins), offer.inputs);
   w.add(proto_field_t::inputPins, pins);
-  writePinList(pins, sizeof(pins), offer.outputs);
+  fits = writePinList(pins, sizeof(pins), offer.outputs) && fits;
   w.add(proto_field_t::outputPins, pins);
-  writeBootPins(pins, sizeof(pins));
+  fits = writeBootPins(pins, sizeof(pins)) && fits;
   w.add(proto_field_t::bootPins, pins);
+  if(!fits) ESP_LOGE(TAG, "The header's pin lists don't fit in %u bytes", (unsigned)sizeof(pins));
 }
 static void writeMemory(ProtoWriter &w) {
   w.add(proto_field_t::freeHeap, ESP.getFreeHeap());
