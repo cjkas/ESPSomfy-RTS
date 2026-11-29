@@ -155,9 +155,14 @@ wifi_scan_state_t wifiScanState(int scanComplete) {
   if(scanComplete == -1) return wifi_scan_state_t::running;
   return scanComplete >= 0 ? wifi_scan_state_t::done : wifi_scan_state_t::failed;
 }
-bool offlineRestartDue(bool needed, uint32_t nowMs, uint32_t lastOnlineMs, uint32_t limitMs) {
+bool OfflineWatch::due(bool online, bool networkConfigured, bool apClient, uint32_t nowMs,
+  uint32_t limitMs, uint32_t apClientLimitMs) {
+  if(online || !networkConfigured) {
+    this->offlineSince = nowMs;
+    return false;
+  }
   // 32-bit unsigned subtraction, so it holds across the millis() wrap.
-  return needed && nowMs - lastOnlineMs >= limitMs;
+  return nowMs - this->offlineSince >= (apClient ? apClientLimitMs : limitMs);
 }
 void releaseAssetName(char *buf, size_t size, const char *kind, const char *chipModel) {
   snprintf(buf, size, "SomfyController.%s.esp32%s.bin", kind, chipModel);

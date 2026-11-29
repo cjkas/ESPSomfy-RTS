@@ -23,10 +23,12 @@
 // on the soft AP, before it restarts (#139).  Long enough for a router to
 // reboot.
 #define OFFLINE_RESTART_MS 900000
+// The same while someone is on the soft AP: time to set the device up, but
+// a phone that stays on the open soft AP can't keep it offline for good.
+#define OFFLINE_RESTART_AP_CLIENT_MS 3600000
 class ESPNetwork {
   protected:
-    // millis() when the device was last online or didn't need to be.
-    uint32_t lastOnline = 0;
+    OfflineWatch offlineWatch;
     void restartIfOffline(conn_types_t ctype);
     unsigned long lastEmit = 0;
     unsigned long lastMDNS = 0;
@@ -39,6 +41,8 @@ class ESPNetwork {
     bool wifiFallback = false;
     bool softAPOpened = false;
     bool openingSoftAP = false;
+    // Whether the soft AP is open and someone is on it.
+    bool softAPHasClient() const { return this->softAPOpened && WiFi.softAPgetStationNum() > 0; }
     conn_types_t connType = conn_types_t::unset;
     conn_types_t connTarget = conn_types_t::unset;
     bool connected();

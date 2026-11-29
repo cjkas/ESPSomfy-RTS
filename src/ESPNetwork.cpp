@@ -119,7 +119,7 @@ void ESPNetwork::loop() {
   if(_apScanning) {
     if(settings.WIFI.hidden ||                                    // This user has elected to use a hidden AP.
       (this->connected() && !settings.WIFI.roaming) ||            // We are already connected and should not be roaming.
-      (this->softAPOpened && WiFi.softAPgetStationNum() != 0) ||  // The Soft AP is open and a user is connected.
+      this->softAPHasClient() ||                                  // The Soft AP is open and a user is connected.
       (ctype != conn_types_t::wifi)) {                            // The Ethernet link is up so we should ignore this scan.
       ESP_LOGI(TAG, "Cancelling WiFi STA Scan...");
       _apScanning = false;
@@ -154,7 +154,7 @@ void ESPNetwork::loop() {
     }
   }
   if(!this->connecting() && !settings.WIFI.hidden && !_clientScanWanted && !_clientScanning) {
-    if((this->softAPOpened && WiFi.softAPgetStationNum() == 0) ||
+    if((this->softAPOpened && !this->softAPHasClient()) ||
       (!this->connected() && ctype == conn_types_t::wifi)) {
       // If the Soft AP is opened and there are no clients connected then we need to scan for an AP.  If
       // our target exists we will exit out of the Soft AP and start that connection.  We are also
@@ -195,15 +195,12 @@ void ESPNetwork::loop() {
 // the device back (#139).  An updated firmware that is restarted here before
 // it has proven itself rolls back.
 void ESPNetwork::restartIfOffline(conn_types_t ctype) {
-  const bool apClient = this->softAPOpened && WiFi.softAPgetStationNum() > 0;
-  const bool needed = ctype != conn_types_t::ap && !apClient;
   const uint32_t now = millis();
-  if(!needed || this->connected()) {
-    this->lastOnline = now;
-    return;
-  }
-  if(rebootDelay.reboot || !offlineRestartDue(needed, now, this->lastOnline, OFFLINE_RESTART_MS)) return;
-  ESP_LOGE(TAG, "Offline for %us, restarting", (unsigned)((now - this->lastOnline) / 1000));
+  // An Ethernet-only device without a link has fallen back to the soft AP, so
+  // ctype is ap and it doesn't count as offline.
+  if(!this->offlineWatch.due(this->connected(), ctype != conn_types_t::ap, this->softAPHasClient(), now,
+    OFFLINE_RESTART_MS, OFFLINE_RESTART_AP_CLIENT_MS) || rebootDelay.reboot) return;
+  ESP_LOGE(TAG, "Offline for %us, restarting", (unsigned)((now - this->offlineWatch.offlineSince) / 1000));
   rebootDelay.reboot = true;
   rebootDelay.rebootTime = now + 1000;
 }
@@ -245,7 +242,7 @@ void ESPNetwork::setConnected(conn_types_t connType) {
   connectRetries = 0;
   ESP_LOGI(TAG, "Setting connected...");
   if(this->connType == conn_types_t::wifi) {
-    if(this->softAPOpened && WiFi.softAPgetStationNum() == 0) {
+    if(this->softAPOpened && !this->softAPHasClient()) {
       WiFi.softAPdisconnect(true);
       WiFi.mode(WIFI_STA);
     }
@@ -434,7 +431,7 @@ void ESPNetwork::updateHostname() {
   }
 }
 bool ESPNetwork::connectWiFi(const uint8_t *bssid, const int32_t channel) {
-  if(this->softAPOpened && WiFi.softAPgetStationNum() > 0) {
+  if(this->softAPHasClient()) {
     // There is a client connected to the soft AP.  We do not want to close out the connection.  While both the
     // Soft AP and a wifi connection can coexist on ESP32 the performance is abysmal.
     WiFi.disconnect(false);
