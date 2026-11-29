@@ -6,6 +6,7 @@
 #include <atomic>
 #include <esp_chip_info.h>
 #include "driver/gpio.h"
+#include "esp_private/esp_gpio_reserve.h"
 #include "esp_log.h"
 #include "Utils.h"
 #include "RadioReadiness.h"
@@ -58,6 +59,14 @@ struct TxQueueLock {
   TxQueueLock() { if(txQueueMutex) xSemaphoreTake(txQueueMutex, portMAX_DELAY); }
   ~TxQueueLock() { if(txQueueMutex) xSemaphoreGive(txQueueMutex); }
 };
+// Whether this chip has the pin, can drive it when `output`, and it isn't one
+// the IDF reserved at start-up: the flash and PSRAM pins, which hang the chip
+// when the radio takes them over (#140).
+static bool chipPinUsable(uint8_t pin, bool output) {
+  if(pin >= SOC_GPIO_PIN_COUNT || !GPIO_IS_VALID_GPIO(pin)) return false;
+  if(output && !GPIO_IS_VALID_OUTPUT_GPIO(pin)) return false;
+  return !esp_gpio_is_reserved(BIT64(pin));
+}
 static int interruptPin = 0;
 static volatile bool noiseDetected = false;
 static volatile unsigned long noiseStart = 0;
@@ -426,7 +435,10 @@ void Transceiver::setConfig(const transceiver_config_t &cfg) {
   RadioLock lock(portMAX_DELAY, true);
   transceiver_config_t next = cfg;
   next.applyBoardPins();
-  if(this->config.enabled && this->config.TXPin != next.TXPin) pinMode(this->config.TXPin, INPUT);
+  // apply() never set up a TX pin the chip can't use, so there is nothing to
+  // release, and touching a flash pin hangs the chip (#140).
+  if(this->config.enabled && this->config.TXPin != next.TXPin && chipPinUsable(this->config.TXPin, true))
+    pinMode(this->config.TXPin, INPUT);
   this->config = next;
   this->config.save();
   this->config.apply();
@@ -483,8 +495,7 @@ void transceiver_config_t::removeNVSKey(Preferences &pref, const char *key) {
     pref.remove(key);
   }
 }
-void transceiver_config_t::load() {
-    Preferences pref;
+void transceiver_config_t::setDefaultPins() {
     esp_chip_info_t ci;
     esp_chip_info(&ci);
     switch(ci.model) {
@@ -566,6 +577,11 @@ void transceiver_config_t::load() {
         this->CSNPin = 5;
         break;
     }
+}
+void transceiver_config_t::load() {
+    Preferences pref;
+    this->setDefaultPins();
+    const radio_pins_t defaults = this->pins();
     pref.begin("CC1101");
     this->type = pref.getUChar("type", 56);
     this->TXPin = pref.getUChar("TXPin", this->TXPin);
@@ -574,6 +590,13 @@ void transceiver_config_t::load() {
     this->MOSIPin = pref.getUChar("MOSIPin", this->MOSIPin);
     this->MISOPin = pref.getUChar("MISOPin", this->MISOPin);
     this->CSNPin = pref.getUChar("CSNPin", this->CSNPin);
+    // Pins saved by a restore from another chip, before the restore checked
+    // them (#140), never worked here: the radio gets this chip's defaults.
+    radio_pin_problem_t bad;
+    if(this->unusablePin(bad)) {
+      ESP_LOGW(TAG, "Radio %s was on GPIO%u, which this chip can't use: the radio takes this chip's default pins", bad.name, bad.pin);
+      this->setPins(defaults);
+    }
     this->frequency = pref.getFloat("frequency", this->frequency);  // float
     this->deviation = pref.getFloat("deviation", this->deviation);  // float
     this->enabled = pref.getBool("enabled", this->enabled);
@@ -614,6 +637,29 @@ void transceiver_config_t::applyBoardPins() {
   this->CSNPin = BoardProfile::cs;
   this->TXPin = BoardProfile::tx;
   this->RXPin = BoardProfile::rx;
+}
+radio_pins_t transceiver_config_t::pins() const {
+  radio_pins_t p;
+  p.sck = this->SCKPin;
+  p.csn = this->CSNPin;
+  p.mosi = this->MOSIPin;
+  p.miso = this->MISOPin;
+  p.tx = this->TXPin;
+  p.rx = this->RXPin;
+  return p;
+}
+void transceiver_config_t::setPins(const radio_pins_t &p) {
+  this->SCKPin = p.sck;
+  this->CSNPin = p.csn;
+  this->MOSIPin = p.mosi;
+  this->MISOPin = p.miso;
+  this->TXPin = p.tx;
+  this->RXPin = p.rx;
+}
+bool transceiver_config_t::unusablePin(radio_pin_problem_t &problem) const {
+  // A board with the radio on it has its pins fixed (applyBoardPins()).
+  if(BoardProfile::integratedRadio) return false;
+  return unusableRadioPin(this->pins(), chipPinUsable, problem);
 }
 
 static void warnBootPin(const char *name, uint8_t pin) {
@@ -659,6 +705,13 @@ void transceiver_config_t::apply() {
     radioBitLength = this->type;    
     if(this->enabled) {
       this->radioInit = false;
+      // Before any pin is touched: a pin that holds the flash hangs the chip,
+      // and a backup restored from another chip can hold one (#140).
+      radio_pin_problem_t bad;
+      if(this->unusablePin(bad)) {
+        ESP_LOGE(TAG, "Radio %s is on GPIO%u, which this chip can't use for it: pick another pin", bad.name, bad.pin);
+        return;
+      }
       if(!BoardProfile::prepareRadio(this->frequency)) return;
       bool radioInit = true;
       pref.begin("CC1101");

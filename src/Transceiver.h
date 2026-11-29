@@ -9,6 +9,7 @@
 #include "RadioScheduler.h"
 #include "PulseDecoder.h"
 #include "BoardProfile.h"
+#include "RadioReadiness.h"
 
 // The CC1101 radio: receive decoding, the radio task that transmits radio
 // jobs, the frequency scan and the radio config.
@@ -47,6 +48,13 @@ struct transceiver_config_t {
     void load();
     void apply();
     void applyBoardPins();
+    // The pins this chip's radio is on until they are changed.
+    void setDefaultPins();
+    radio_pins_t pins() const;
+    void setPins(const radio_pins_t &pins);
+    // True, with the pin in `problem`, when this chip can't use one of the
+    // radio's pins: one it doesn't have, or one that holds the flash.
+    bool unusablePin(radio_pin_problem_t &problem) const;
     // Removes a key no longer used from the open CC1101 namespace.
     void removeNVSKey(Preferences &pref, const char *key);
 };

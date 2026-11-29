@@ -55,4 +55,25 @@ const char *radioRefusalReason(bool enabled, bool radioAvailable);
 // (a stale repeat must not go out when the radio comes back).
 bool repeaterFrameDropped(bool txSuspended, bool integratedRadio, bool radioAvailable);
 
+// The six pins the radio is wired to.
+struct radio_pins_t {
+  uint8_t sck = 0;
+  uint8_t csn = 0;
+  uint8_t mosi = 0;
+  uint8_t miso = 0;
+  uint8_t tx = 0;
+  uint8_t rx = 0;
+};
+// Whether this chip can drive (output) or read the pin.  The firmware asks the
+// SoC and IDF (Transceiver.cpp), the tests pass their own.
+typedef bool (*radio_pin_usable_t)(uint8_t pin, bool output);
+struct radio_pin_problem_t {
+  const char *name = nullptr;  // "SCK", "CSN", "MOSI", "MISO", "TX" or "RX"
+  uint8_t pin = 0;
+};
+// True, with the first such pin in `problem`, when the chip can't use one of
+// the radio's pins.  A backup made on another chip can hold pins that don't
+// exist here, or that hold the flash and hang the chip when touched (#140).
+bool unusableRadioPin(const radio_pins_t &pins, radio_pin_usable_t usable, radio_pin_problem_t &problem);
+
 #endif
