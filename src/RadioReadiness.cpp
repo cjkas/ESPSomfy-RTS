@@ -53,5 +53,5 @@ uint8_t firstUsableRadioPins(const radio_pins_t *choices, uint8_t count, radio_p
     if(!findUnusableRadioPin(choices[i], usable, bad)) return i;
     if(i == 0) problem = bad;
   }
-  return count - 1;
+  return count > 0 ? count - 1 : 0;
 }

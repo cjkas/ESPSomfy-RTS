@@ -257,6 +257,10 @@ static void test_the_last_choice_is_taken_when_none_is_usable() {
   radio_pin_problem_t bad;
   TEST_ASSERT_EQUAL_UINT8(1, firstUsableRadioPins(choices, 2, c3PinUsable, bad));
 }
+static void test_no_choices_does_not_underflow() {
+  radio_pin_problem_t problem;
+  TEST_ASSERT_EQUAL_UINT8(0, firstUsableRadioPins(nullptr, 0, c3PinUsable, problem));
+}
 
 int main(int, char **) {
   UNITY_BEGIN();
@@ -294,5 +298,6 @@ int main(int, char **) {
   RUN_TEST(test_a_foreign_backup_keeps_the_radios_pins);
   RUN_TEST(test_bad_saved_pins_take_the_defaults);
   RUN_TEST(test_the_last_choice_is_taken_when_none_is_usable);
+  RUN_TEST(test_no_choices_does_not_underflow);
   return UNITY_END();
 }

@@ -75,8 +75,9 @@ struct radio_pin_problem_t {
 // the radio's pins.  A backup made on another chip can hold pins that don't
 // exist here, or that hold the flash and hang the chip when touched (#140).
 bool findUnusableRadioPin(const radio_pins_t &pins, radio_pin_usable_t usable, radio_pin_problem_t &problem);
-// The index of the first of `choices` (count > 0) whose pins the chip can all
-// use, or of the last one when none can: the chip's defaults go last.
+// The index of the first of `choices` whose pins the chip can all use, or of
+// the last one when none can: the chip's defaults go last.  0 when there are
+// no choices, which a caller must not index.
 // `problem` has the first bad pin of choices[0] when it isn't taken.
 uint8_t firstUsableRadioPins(const radio_pins_t *choices, uint8_t count, radio_pin_usable_t usable, radio_pin_problem_t &problem);
 
