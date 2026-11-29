@@ -19,6 +19,8 @@ This is the maintained continuation of [rstrouse/ESPSomfy-RTS](https://github.co
 ## Install
 
 1. Build the radio device: an ESP32 and a CC1101 connected with Dupont wires, no soldering needed. See the [Simple Hardware Guide](https://github.com/cjkas/ESPSomfy-RTS/wiki/Simple-ESPSomfy-RTS-device).
+
+   **Use an ESP32-S3 board with an external antenna** (a U.FL/IPEX connector and a separate WiFi antenna). Other boards, and above all the cheap clones with the antenna printed on the board, drop off WiFi, time out, hang or crash.
 2. Download `SomfyController.onboard.<chip>.bin.zip` for your chip from the [latest release](https://github.com/cjkas/ESPSomfy-RTS/releases/latest). It holds the whole image: bootloader, partitions, firmware and web UI.
 3. Flash it over USB with the [Firmware Guide](https://github.com/cjkas/ESPSomfy-RTS/wiki/Installing-the-Firmware), connect the device to your network and pair your shades with [Configuring ESPSomfy-RTS](https://github.com/cjkas/ESPSomfy-RTS/wiki/Configuring-the-Software).
 
