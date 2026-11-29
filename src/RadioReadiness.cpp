@@ -30,7 +30,7 @@ bool repeaterFrameDropped(bool txSuspended, bool integratedRadio, bool radioAvai
   return txSuspended || !radioMayTransmit(integratedRadio, radioAvailable);
 }
 
-bool unusableRadioPin(const radio_pins_t &pins, radio_pin_usable_t usable, radio_pin_problem_t &problem) {
+bool findUnusableRadioPin(const radio_pins_t &pins, radio_pin_usable_t usable, radio_pin_problem_t &problem) {
   // The chip drives SCK, CSN and MOSI, and GDO0 (TX) when sending.  It reads
   // MISO, and GDO2 (RX).
   const struct { const char *name; uint8_t pin; bool output; } uses[] = {
@@ -45,4 +45,13 @@ bool unusableRadioPin(const radio_pins_t &pins, radio_pin_usable_t usable, radio
     }
   }
   return false;
+}
+
+uint8_t firstUsableRadioPins(const radio_pins_t *choices, uint8_t count, radio_pin_usable_t usable, radio_pin_problem_t &problem) {
+  for(uint8_t i = 0; i < count; i++) {
+    radio_pin_problem_t bad;
+    if(!findUnusableRadioPin(choices[i], usable, bad)) return i;
+    if(i == 0) problem = bad;
+  }
+  return count - 1;
 }

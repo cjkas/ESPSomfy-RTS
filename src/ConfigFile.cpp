@@ -565,12 +565,15 @@ bool ShadeConfigFile::restoreFile(SomfyShadeController *s, const char *filename,
     applyTransRecord(rec, cfg);
     // A backup from another chip can have the radio on pins this one doesn't
     // have, or that hold its flash and hang it when touched (#140).
+    // The radio keeps its pins then, or takes this chip's defaults.
+    transceiver_config_t defaults;
+    defaults.setDefaultPins();
+    const radio_pins_t choices[] = { cfg.pins(), s->transceiver.config.pins(), defaults.pins() };
     radio_pin_problem_t bad;
-    if(cfg.unusablePin(bad)) {
-      ESP_LOGW(TAG, "The backup has the radio %s on GPIO%u, which this chip can't use: the radio keeps its pins", bad.name, bad.pin);
-      cfg.setPins(s->transceiver.config.pins());
-      if(cfg.unusablePin(bad)) cfg.setDefaultPins();
-    }
+    const uint8_t taken = cfg.setUsablePins(choices, 3, bad);
+    if(taken > 0)
+      ESP_LOGW(TAG, "The backup has the radio %s on GPIO%u, which this chip can't use: the radio %s", bad.name, bad.pin,
+        taken == 1 ? "keeps its pins" : "takes this chip's default pins");
     s->transceiver.setConfig(cfg);
   }
   if(opts.settings || opts.network) settings.save();

@@ -2,8 +2,8 @@
 #define RADIO_READINESS_H
 #include <stdint.h>
 
-// Whether the integrated CC1101 is fit to use, and whether a queued job may
-// still go on air.  Every register is read in Transceiver.cpp and passed in,
+// Whether the integrated CC1101 is fit to use, whether a queued job may
+// still go on air, and whether the chip can use the radio's pins.  Every register is read in Transceiver.cpp and passed in,
 // so this is free of SPI and the RTOS and can be unit tested on the PC
 // (pio test -e native).
 
@@ -74,6 +74,10 @@ struct radio_pin_problem_t {
 // True, with the first such pin in `problem`, when the chip can't use one of
 // the radio's pins.  A backup made on another chip can hold pins that don't
 // exist here, or that hold the flash and hang the chip when touched (#140).
-bool unusableRadioPin(const radio_pins_t &pins, radio_pin_usable_t usable, radio_pin_problem_t &problem);
+bool findUnusableRadioPin(const radio_pins_t &pins, radio_pin_usable_t usable, radio_pin_problem_t &problem);
+// The index of the first of `choices` (count > 0) whose pins the chip can all
+// use, or of the last one when none can: the chip's defaults go last.
+// `problem` has the first bad pin of choices[0] when it isn't taken.
+uint8_t firstUsableRadioPins(const radio_pins_t *choices, uint8_t count, radio_pin_usable_t usable, radio_pin_problem_t &problem);
 
 #endif

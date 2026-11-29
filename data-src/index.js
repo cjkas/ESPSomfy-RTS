@@ -2743,8 +2743,14 @@ class Somfy {
         }
         document.getElementById('divLinkedShadeList').innerHTML = divCfg;
     }
+    // The pins each chip leaves out of the input and output selects.  The
+    // firmware refuses radio pins a chip doesn't have, can't drive or keeps
+    // for its flash (chipPinUsable() in src/Transceiver.cpp): keep the two in
+    // step.
     pinMaps = [
-        { name: '', maxPins: 39, inputs: [], outputs: [] },
+        // Without the flash (6-11) and the pins the ESP32 doesn't have (20,
+        // 24, 28-31).  34-39 are input only.
+        { name: '', maxPins: 39, inputs: [6, 7, 8, 9, 10, 11, 20, 24, 28, 29, 30, 31], outputs: [6, 7, 8, 9, 10, 11, 20, 24, 28, 29, 30, 31, 34, 35, 36, 37, 38, 39] },
         { name: 's2', maxPins: 46, inputs: [0, 19, 20, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 45], outputs: [0, 19, 20, 26, 27, 28, 29, 30, 31, 32, 45, 46]},
         { name: 's3', maxPins: 48, inputs: [19, 20, 22, 23, 24, 25, 27, 28, 29, 30, 31, 32], outputs: [19, 20, 22, 23, 24, 25, 27, 28, 29, 30, 31, 32] },
         { name: 'c3', maxPins: 21, inputs: [11, 12, 13, 14, 15, 16, 17, 18, 19, 20], outputs: [11, 12, 13, 14, 15, 16, 17, 21] },

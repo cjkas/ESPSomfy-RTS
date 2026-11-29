@@ -61,7 +61,10 @@ struct TxQueueLock {
 };
 // Whether this chip has the pin, can drive it when `output`, and it isn't one
 // the IDF reserved at start-up: the flash and PSRAM pins, which hang the chip
-// when the radio takes them over (#140).
+// when the radio takes them over (#140).  esp_gpio_is_reserved() is in the
+// IDF's esp_private headers, so recheck it when the IDF is bumped (ADR 0003).
+// The web UI offers the pins of data-src/index.js's pinMaps: keep the two in
+// step.
 static bool chipPinUsable(uint8_t pin, bool output) {
   if(pin >= SOC_GPIO_PIN_COUNT || !GPIO_IS_VALID_GPIO(pin)) return false;
   if(output && !GPIO_IS_VALID_OUTPUT_GPIO(pin)) return false;
@@ -591,11 +594,18 @@ void transceiver_config_t::load() {
     this->MISOPin = pref.getUChar("MISOPin", this->MISOPin);
     this->CSNPin = pref.getUChar("CSNPin", this->CSNPin);
     // Pins saved by a restore from another chip, before the restore checked
-    // them (#140), never worked here: the radio gets this chip's defaults.
+    // them (#140), never worked here: the radio gets this chip's defaults,
+    // saved so the next boot finds them.
+    const radio_pins_t choices[] = { this->pins(), defaults };
     radio_pin_problem_t bad;
-    if(this->unusablePin(bad)) {
+    if(this->setUsablePins(choices, 2, bad) > 0) {
       ESP_LOGW(TAG, "Radio %s was on GPIO%u, which this chip can't use: the radio takes this chip's default pins", bad.name, bad.pin);
-      this->setPins(defaults);
+      pref.putUChar("TXPin", this->TXPin);
+      pref.putUChar("RXPin", this->RXPin);
+      pref.putUChar("SCKPin", this->SCKPin);
+      pref.putUChar("MOSIPin", this->MOSIPin);
+      pref.putUChar("MISOPin", this->MISOPin);
+      pref.putUChar("CSNPin", this->CSNPin);
     }
     this->frequency = pref.getFloat("frequency", this->frequency);  // float
     this->deviation = pref.getFloat("deviation", this->deviation);  // float
@@ -656,10 +666,15 @@ void transceiver_config_t::setPins(const radio_pins_t &p) {
   this->TXPin = p.tx;
   this->RXPin = p.rx;
 }
-bool transceiver_config_t::unusablePin(radio_pin_problem_t &problem) const {
+bool transceiver_config_t::findUnusablePin(radio_pin_problem_t &problem) const {
   // A board with the radio on it has its pins fixed (applyBoardPins()).
   if(BoardProfile::integratedRadio) return false;
-  return unusableRadioPin(this->pins(), chipPinUsable, problem);
+  return findUnusableRadioPin(this->pins(), chipPinUsable, problem);
+}
+uint8_t transceiver_config_t::setUsablePins(const radio_pins_t *choices, uint8_t count, radio_pin_problem_t &problem) {
+  const uint8_t i = BoardProfile::integratedRadio ? 0 : firstUsableRadioPins(choices, count, chipPinUsable, problem);
+  this->setPins(choices[i]);
+  return i;
 }
 
 static void warnBootPin(const char *name, uint8_t pin) {
@@ -708,7 +723,7 @@ void transceiver_config_t::apply() {
       // Before any pin is touched: a pin that holds the flash hangs the chip,
       // and a backup restored from another chip can hold one (#140).
       radio_pin_problem_t bad;
-      if(this->unusablePin(bad)) {
+      if(this->findUnusablePin(bad)) {
         ESP_LOGE(TAG, "Radio %s is on GPIO%u, which this chip can't use for it: pick another pin", bad.name, bad.pin);
         return;
       }

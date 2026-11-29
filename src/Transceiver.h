@@ -54,7 +54,10 @@ struct transceiver_config_t {
     void setPins(const radio_pins_t &pins);
     // True, with the pin in `problem`, when this chip can't use one of the
     // radio's pins: one it doesn't have, or one that holds the flash.
-    bool unusablePin(radio_pin_problem_t &problem) const;
+    bool findUnusablePin(radio_pin_problem_t &problem) const;
+    // Takes the first of `choices` whose pins this chip can use, see
+    // firstUsableRadioPins(), and returns its index.
+    uint8_t setUsablePins(const radio_pins_t *choices, uint8_t count, radio_pin_problem_t &problem);
     // Removes a key no longer used from the open CC1101 namespace.
     void removeNVSKey(Preferences &pref, const char *key);
 };

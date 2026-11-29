@@ -194,7 +194,7 @@ static void runSave(const proto_reply_to_t &to, settings_save_t *save) {
       transceiver_config_t cfg = somfy.transceiver.config;
       cfg.fromJSON(req);
       radio_pin_problem_t bad;
-      if(cfg.unusablePin(bad)) {
+      if(cfg.findUnusablePin(bad)) {
         freeSettingsSave(save);
         char why[96];
         snprintf(why, sizeof(why), "This chip can't use GPIO%u for the radio's %s pin", bad.pin, bad.name);
