@@ -7,6 +7,9 @@
 #include <esp_chip_info.h>
 #include "driver/gpio.h"
 #include "esp_private/esp_gpio_reserve.h"
+#if defined(CONFIG_SPIRAM_MODE_OCT)
+#include "esp_psram.h"
+#endif
 #include "esp_log.h"
 #include "Utils.h"
 #include "RadioReadiness.h"
@@ -68,6 +71,11 @@ struct TxQueueLock {
 static bool chipPinUsable(uint8_t pin, bool output) {
   if(pin >= SOC_GPIO_PIN_COUNT || !GPIO_IS_VALID_GPIO(pin)) return false;
   if(output && !GPIO_IS_VALID_OUTPUT_GPIO(pin)) return false;
+#if defined(CONFIG_IDF_TARGET_ESP32S3) && defined(CONFIG_SPIRAM_MODE_OCT)
+  // Octal PSRAM's data lines and DQS.  The IDF doesn't reserve them: on an
+  // N16R8 board they were still offered while the PSRAM ran on them.
+  if(pin >= 33 && pin <= 37 && esp_psram_is_initialized()) return false;
+#endif
   return !esp_gpio_is_reserved(BIT64(pin));
 }
 static int interruptPin = 0;
