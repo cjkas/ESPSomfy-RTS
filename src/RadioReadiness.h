@@ -2,10 +2,10 @@
 #define RADIO_READINESS_H
 #include <stdint.h>
 
-// Whether the integrated CC1101 is fit to use, and whether a queued job may
-// still go on air.  Every register is read in Transceiver.cpp and passed in,
-// so this is free of SPI and the RTOS and can be unit tested on the PC
-// (pio test -e native).
+// Whether the integrated CC1101 is fit to use, whether a queued job may
+// still go on air, and whether the chip can use the radio's pins.  Every
+// register is read in Transceiver.cpp and passed in, so this is free of SPI
+// and the RTOS and can be unit tested on the PC (pio test -e native).
 
 // What the radio reported after it was set up.
 struct radio_readings_t {
@@ -54,5 +54,31 @@ const char *radioRefusalReason(bool enabled, bool radioAvailable);
 // try: while transmitting is suspended, or the integrated radio is unavailable
 // (a stale repeat must not go out when the radio comes back).
 bool repeaterFrameDropped(bool txSuspended, bool integratedRadio, bool radioAvailable);
+
+// The six pins the radio is wired to.
+struct radio_pins_t {
+  uint8_t sck = 0;
+  uint8_t csn = 0;
+  uint8_t mosi = 0;
+  uint8_t miso = 0;
+  uint8_t tx = 0;
+  uint8_t rx = 0;
+};
+// Whether this chip can drive (output) or read the pin.  The firmware asks the
+// SoC and IDF (Transceiver.cpp), the tests pass their own.
+typedef bool (*radio_pin_usable_t)(uint8_t pin, bool output);
+struct radio_pin_problem_t {
+  const char *name = nullptr;  // "SCK", "CSN", "MOSI", "MISO", "TX" or "RX"
+  uint8_t pin = 0;
+};
+// True, with the first such pin in `problem`, when the chip can't use one of
+// the radio's pins.  A backup made on another chip can hold pins that don't
+// exist here, or that hold the flash and hang the chip when touched (#140).
+bool findUnusableRadioPin(const radio_pins_t &pins, radio_pin_usable_t usable, radio_pin_problem_t &problem);
+// The index of the first of `choices` whose pins the chip can all use, or of
+// the last one when none can: the chip's defaults go last.  0 when there are
+// no choices, which a caller must not index.
+// `problem` has the first bad pin of choices[0] when it isn't taken.
+uint8_t firstUsableRadioPins(const radio_pins_t *choices, uint8_t count, radio_pin_usable_t usable, radio_pin_problem_t &problem);
 
 #endif

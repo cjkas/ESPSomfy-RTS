@@ -53,9 +53,14 @@ A number is never reused. A retired type stays reserved.
    - `F`: fields, as `[key, name, kind, default]`, kind being `b` bool, `i` integer, `n` number, `s` string, `l` list, `o` object
    - `E`: error codes, as `[number, name]`
    - `Q`: feeds, as `[number, name]`
-3. Then the device: `header` (limits, starting address, what a new shade gets, server id, hostname, model, chip, whether it has an OTA slot, firmware, connection type), `rooms`, `shades`, `groups`, `repeaters` and `status` (memory, and WiFi or Ethernet). A frame is at most 4 KB, an item is never split across frames, and several sections can share one.
+3. Then the device: `header` (limits, starting address, what a new shade gets, server id, hostname, model, chip, whether it has an OTA slot, firmware, connection type, and the pins: see below), `rooms`, `shades`, `groups`, `repeaters` and `status` (memory, and WiFi or Ethernet). A frame is at most 4 KB, an item is never split across frames, and several sections can share one.
 4. The client sends `next` after each `sync` frame, and the device answers with the following one. With no `next` for 30 s the device closes the socket.
 5. `syncEnd` follows the last `sync` frame.
+
+The header's pins are what a client offers in its pin selects (the radio's and the GPIO motors'):
+- `inputPins` and `outputPins` list the pins the chip can read or drive, as `"0,1,4"`: it has them, they don't hold the flash or PSRAM, and they aren't ones the firmware avoids for the USB port, the serial console, the Ethernet or booting (`src/PinOffer.h`). A pin the radio drives and reads, such as SCK, must be in both.
+- `bootPins` lists the strapping pins with what each does at reset, as `"0:d,2:h,12:f"`: `d` held low starts the download mode, `f` held high powers the flash at 1.8 V, `h` held high and `l` held low stop flashing over USB (`src/BootPins.h`). A client warns when the radio's TX, RX or MISO is on one.
+- Firmware from before these fields leaves them out. The web UI then offers the original ESP32's pins and warns of nothing.
 
 The client can send `sync` at any time to get the shade model and status again (without the schema).
 

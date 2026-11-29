@@ -171,6 +171,10 @@
   FIELD(chipModel, "cp", 's', 0) \
   FIELD(hasOtaSlot, "os", 'b', 1) \
   FIELD(connType, "ct", 's', 0) \
+  /* the pins the UI offers ("0,1,4") and the strapping pins ("0:d,12:f"), see PinOffer.h */ \
+  FIELD(inputPins, "gi", 's', 0) \
+  FIELD(outputPins, "go", 's', 0) \
+  FIELD(bootPins, "gb", 's', 0) \
   /* memory, wifi and ethernet */ \
   FIELD(freeHeap, "fr", 'i', 0) \
   FIELD(maxHeap, "mx", 'i', 0) \

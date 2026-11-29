@@ -193,6 +193,14 @@ static void runSave(const proto_reply_to_t &to, settings_save_t *save) {
       // Parsed into a copy so the radio task never sees a half updated config.
       transceiver_config_t cfg = somfy.transceiver.config;
       cfg.fromJSON(req);
+      radio_pin_problem_t bad;
+      if(cfg.findUnusablePin(bad)) {
+        freeSettingsSave(save);
+        char why[96];
+        snprintf(why, sizeof(why), "This chip can't use GPIO%u for the radio's %s pin", bad.pin, bad.name);
+        protoSocket.replyRefused(to, proto_error_t::badRequest, why);
+        return;
+      }
       somfy.transceiver.setConfig(cfg);
       break;
     }

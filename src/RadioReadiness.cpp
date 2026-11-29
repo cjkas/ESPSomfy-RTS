@@ -29,3 +29,29 @@ const char *radioRefusalReason(bool enabled, bool radioAvailable) {
 bool repeaterFrameDropped(bool txSuspended, bool integratedRadio, bool radioAvailable) {
   return txSuspended || !radioMayTransmit(integratedRadio, radioAvailable);
 }
+
+bool findUnusableRadioPin(const radio_pins_t &pins, radio_pin_usable_t usable, radio_pin_problem_t &problem) {
+  // The chip drives SCK, CSN and MOSI, and GDO0 (TX) when sending.  It reads
+  // MISO, and GDO2 (RX).
+  const struct { const char *name; uint8_t pin; bool output; } uses[] = {
+    { "SCK", pins.sck, true }, { "CSN", pins.csn, true }, { "MOSI", pins.mosi, true },
+    { "MISO", pins.miso, false }, { "TX", pins.tx, true }, { "RX", pins.rx, false }
+  };
+  for(const auto &u : uses) {
+    if(!usable(u.pin, u.output)) {
+      problem.name = u.name;
+      problem.pin = u.pin;
+      return true;
+    }
+  }
+  return false;
+}
+
+uint8_t firstUsableRadioPins(const radio_pins_t *choices, uint8_t count, radio_pin_usable_t usable, radio_pin_problem_t &problem) {
+  for(uint8_t i = 0; i < count; i++) {
+    radio_pin_problem_t bad;
+    if(!findUnusableRadioPin(choices[i], usable, bad)) return i;
+    if(i == 0) problem = bad;
+  }
+  return count > 0 ? count - 1 : 0;
+}

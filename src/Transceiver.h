@@ -9,6 +9,7 @@
 #include "RadioScheduler.h"
 #include "PulseDecoder.h"
 #include "BoardProfile.h"
+#include "RadioReadiness.h"
 
 // The CC1101 radio: receive decoding, the radio task that transmits radio
 // jobs, the frequency scan and the radio config.
@@ -47,6 +48,16 @@ struct transceiver_config_t {
     void load();
     void apply();
     void applyBoardPins();
+    // The pins this chip's radio is on until they are changed.
+    void setDefaultPins();
+    radio_pins_t pins() const;
+    void setPins(const radio_pins_t &pins);
+    // True, with the pin in `problem`, when this chip can't use one of the
+    // radio's pins: one it doesn't have, or one that holds the flash.
+    bool findUnusablePin(radio_pin_problem_t &problem) const;
+    // Takes the first of `choices` whose pins this chip can use, see
+    // firstUsableRadioPins(), and returns its index.
+    uint8_t setUsablePins(const radio_pins_t *choices, uint8_t count, radio_pin_problem_t &problem);
     // Removes a key no longer used from the open CC1101 namespace.
     void removeNVSKey(Preferences &pref, const char *key);
 };
@@ -55,6 +66,9 @@ class Transceiver {
     friend struct transceiver_config_t;
     // Published under the radio lock; queue producers never wait on SPI.
     std::atomic<bool> _available{false};
+    // False while apply() refused the radio's pins (#140): nothing may then
+    // touch them, a generic radio included.
+    std::atomic<bool> _pinsUsable{true};
     static void handleReceive();
     static void txTask(void *arg);
     bool _received = false;
@@ -68,7 +82,7 @@ class Transceiver {
     void runJob(somfy_tx_job_t &job);
   public:
     transceiver_config_t config;
-    bool available() const { return BoardProfile::integratedRadio ? _available.load() : this->config.enabled; }
+    bool available() const { return BoardProfile::integratedRadio ? _available.load() : this->config.enabled && _pinsUsable.load(); }
     bool printBuffer = false;
     bool fromJSON(JsonObject& obj);
     // Swaps in, saves and applies the config.
@@ -101,4 +115,7 @@ class Transceiver {
 // Bit length the radio was last set up for.  A frame sent without one
 // gets it.
 extern uint8_t radioBitLength;
+// Whether this chip has the pin, can drive it when `output`, and didn't
+// reserve it for the flash or PSRAM.
+bool chipPinUsable(uint8_t pin, bool output);
 #endif

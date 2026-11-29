@@ -1982,7 +1982,7 @@ class Somfy {
     checkBootPins() {
         let trans = ui.fromElement(document.getElementById('divTransceiverSettings')).transceiver;
         // The board's wiring is not the user's to move, so there is nothing to warn of.
-        let warnings = this.radioPinsFixed ? [] : BootPins.radioWarnings(chipModel(), trans.config);
+        let warnings = this.radioPinsFixed ? [] : new DevicePins(proto.model.header).radioWarnings(trans.config);
         let div = document.getElementById('divRadioBootPins');
         div.innerText = warnings.join('\n');
         div.style.display = warnings.length > 0 ? '' : 'none';
@@ -2743,29 +2743,10 @@ class Somfy {
         }
         document.getElementById('divLinkedShadeList').innerHTML = divCfg;
     }
-    pinMaps = [
-        { name: '', maxPins: 39, inputs: [], outputs: [] },
-        { name: 's2', maxPins: 46, inputs: [0, 19, 20, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 45], outputs: [0, 19, 20, 26, 27, 28, 29, 30, 31, 32, 45, 46]},
-        { name: 's3', maxPins: 48, inputs: [19, 20, 22, 23, 24, 25, 27, 28, 29, 30, 31, 32], outputs: [19, 20, 22, 23, 24, 25, 27, 28, 29, 30, 31, 32] },
-        { name: 'c3', maxPins: 21, inputs: [11, 12, 13, 14, 15, 16, 17, 18, 19, 20], outputs: [11, 12, 13, 14, 15, 16, 17, 21] },
-        { name: 'c5', maxPins: 28, inputs: [13, 14, 15, 16, 17, 18, 19, 20, 21, 22], outputs: [13, 14, 15, 16, 17, 18, 19, 20, 21, 22] },
-        { name: 'c6', maxPins: 23, inputs: [], outputs: [] },
-        // Without the C6's SDIO link (14-19, 54), USB Serial/JTAG (24, 25),
-        // Ethernet (28-31, 34, 35, 49-52), UART0 (37, 38) and the strapping
-        // pins (34-38).
-        { name: 'p4', maxPins: 54, inputs: [14, 15, 16, 17, 18, 19, 24, 25, 28, 29, 30, 31, 34, 35, 36, 37, 38, 49, 50, 51, 52, 54], outputs: [14, 15, 16, 17, 18, 19, 24, 25, 28, 29, 30, 31, 34, 35, 36, 37, 38, 49, 50, 51, 52, 54] }
-    ];
-
+    // The device says which pins it offers (DevicePins, from the header).
     loadPins(type, sel, opt) {
         while (sel.firstChild) sel.removeChild(sel.firstChild);
-        let cm = chipModel();
-        // The pre-v3 P4 build has the same pins.
-        if (cm === 'p4es') cm = 'p4';
-        let pm = this.pinMaps.find(x => x.name === cm) || { name: '', maxPins: 39, inputs: [], outputs: [] };
-        //console.log({ cm: cm, pm: pm });
-        for (let i = 0; i <= pm.maxPins; i++) {
-            if (type.includes('in') && pm.inputs.includes(i)) continue;
-            if (type.includes('out') && pm.outputs.includes(i)) continue;
+        for (const i of new DevicePins(proto.model.header).offered(type)) {
             sel.options[sel.options.length] = new Option(`GPIO-${i > 9 ? i.toString() : '0' + i.toString()}`, i, typeof opt !== 'undefined' && opt === i);
         }
     }

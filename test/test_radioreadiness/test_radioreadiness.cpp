@@ -147,6 +147,121 @@ static void test_the_integrated_radio_transmits_only_when_ready() {
   TEST_ASSERT_FALSE(radioMayTransmit(true, false));
 }
 
+// As on the ESP32-C3: GPIO0-21, with 12-17 holding the flash.
+static bool c3PinUsable(uint8_t pin, bool) {
+  return pin <= 21 && !(pin >= 12 && pin <= 17);
+}
+// An input only pin, as GPIO34-39 on the ESP32.
+static bool inputOnly7(uint8_t pin, bool output) {
+  return !(output && pin == 7);
+}
+static radio_pins_t c3Defaults() {
+  radio_pins_t p;
+  p.sck = 4;
+  p.csn = 7;
+  p.mosi = 6;
+  p.miso = 5;
+  p.tx = 10;
+  p.rx = 3;
+  return p;
+}
+// The ESP32's defaults before RX moved off 12: what a backup from an
+// rstrouse ESP32 holds.
+static radio_pins_t esp32BackupPins() {
+  radio_pins_t p;
+  p.sck = 18;
+  p.csn = 5;
+  p.mosi = 23;
+  p.miso = 19;
+  p.tx = 13;
+  p.rx = 12;
+  return p;
+}
+static void test_usable_pins_have_no_problem() {
+  radio_pin_problem_t bad;
+  TEST_ASSERT_FALSE(findUnusableRadioPin(c3Defaults(), c3PinUsable, bad));
+  TEST_ASSERT_NULL(bad.name);
+}
+static void test_an_esp32_backup_is_refused_on_a_c3() {
+  radio_pin_problem_t bad;
+  TEST_ASSERT_TRUE(findUnusableRadioPin(esp32BackupPins(), c3PinUsable, bad));
+  // MOSI on 23, a pin the C3 doesn't have, is the first one checked that fails.
+  TEST_ASSERT_EQUAL_STRING("MOSI", bad.name);
+  TEST_ASSERT_EQUAL_UINT8(23, bad.pin);
+}
+static void test_a_flash_pin_is_refused() {
+  radio_pins_t p = c3Defaults();
+  p.tx = 13;
+  radio_pin_problem_t bad;
+  TEST_ASSERT_TRUE(findUnusableRadioPin(p, c3PinUsable, bad));
+  TEST_ASSERT_EQUAL_STRING("TX", bad.name);
+  TEST_ASSERT_EQUAL_UINT8(13, bad.pin);
+}
+static void test_each_pin_is_checked() {
+  const char *names[] = { "SCK", "CSN", "MOSI", "MISO", "TX", "RX" };
+  for(uint8_t i = 0; i < 6; i++) {
+    radio_pins_t p = c3Defaults();
+    uint8_t *fields[] = { &p.sck, &p.csn, &p.mosi, &p.miso, &p.tx, &p.rx };
+    *fields[i] = 40;
+    radio_pin_problem_t bad;
+    TEST_ASSERT_TRUE(findUnusableRadioPin(p, c3PinUsable, bad));
+    TEST_ASSERT_EQUAL_STRING(names[i], bad.name);
+  }
+}
+static void test_an_input_only_pin_may_take_miso_and_rx_only() {
+  radio_pins_t p;
+  p.sck = 1; p.csn = 2; p.mosi = 3; p.miso = 7; p.tx = 5; p.rx = 6;
+  radio_pin_problem_t bad;
+  TEST_ASSERT_FALSE(findUnusableRadioPin(p, inputOnly7, bad));
+  p.miso = 4;
+  p.rx = 7;
+  TEST_ASSERT_FALSE(findUnusableRadioPin(p, inputOnly7, bad));
+  p.rx = 6;
+  p.tx = 7;
+  TEST_ASSERT_TRUE(findUnusableRadioPin(p, inputOnly7, bad));
+  TEST_ASSERT_EQUAL_STRING("TX", bad.name);
+  p.tx = 5;
+  p.csn = 7;
+  TEST_ASSERT_TRUE(findUnusableRadioPin(p, inputOnly7, bad));
+  TEST_ASSERT_EQUAL_STRING("CSN", bad.name);
+}
+// A restore offers the backup's pins, then the radio's own, then the chip's
+// defaults; a boot offers the saved pins, then the defaults.
+static void test_usable_backup_pins_are_taken() {
+  const radio_pins_t choices[] = { c3Defaults(), esp32BackupPins(), c3Defaults() };
+  radio_pin_problem_t bad;
+  TEST_ASSERT_EQUAL_UINT8(0, firstUsableRadioPins(choices, 3, c3PinUsable, bad));
+  TEST_ASSERT_NULL(bad.name);
+}
+static void test_a_foreign_backup_keeps_the_radios_pins() {
+  radio_pins_t own = c3Defaults();
+  own.tx = 1;
+  own.rx = 1;
+  const radio_pins_t choices[] = { esp32BackupPins(), own, c3Defaults() };
+  radio_pin_problem_t bad;
+  TEST_ASSERT_EQUAL_UINT8(1, firstUsableRadioPins(choices, 3, c3PinUsable, bad));
+  // The problem logged is the backup's.
+  TEST_ASSERT_EQUAL_STRING("MOSI", bad.name);
+  TEST_ASSERT_EQUAL_UINT8(23, bad.pin);
+}
+static void test_bad_saved_pins_take_the_defaults() {
+  // As on the reporter's C3: the earlier restore saved the ESP32's pins.
+  const radio_pins_t choices[] = { esp32BackupPins(), esp32BackupPins(), c3Defaults() };
+  radio_pin_problem_t bad;
+  TEST_ASSERT_EQUAL_UINT8(2, firstUsableRadioPins(choices, 3, c3PinUsable, bad));
+  const radio_pins_t boot[] = { esp32BackupPins(), c3Defaults() };
+  TEST_ASSERT_EQUAL_UINT8(1, firstUsableRadioPins(boot, 2, c3PinUsable, bad));
+}
+static void test_the_last_choice_is_taken_when_none_is_usable() {
+  const radio_pins_t choices[] = { esp32BackupPins(), esp32BackupPins() };
+  radio_pin_problem_t bad;
+  TEST_ASSERT_EQUAL_UINT8(1, firstUsableRadioPins(choices, 2, c3PinUsable, bad));
+}
+static void test_no_choices_does_not_underflow() {
+  radio_pin_problem_t problem;
+  TEST_ASSERT_EQUAL_UINT8(0, firstUsableRadioPins(nullptr, 0, c3PinUsable, problem));
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_frequency_word_converts_to_mhz);
@@ -174,5 +289,15 @@ int main(int, char **) {
   RUN_TEST(test_a_generic_radio_never_drops_a_repeat_for_availability);
   RUN_TEST(test_a_generic_radio_may_always_queue_and_send);
   RUN_TEST(test_the_integrated_radio_transmits_only_when_ready);
+  RUN_TEST(test_usable_pins_have_no_problem);
+  RUN_TEST(test_an_esp32_backup_is_refused_on_a_c3);
+  RUN_TEST(test_a_flash_pin_is_refused);
+  RUN_TEST(test_each_pin_is_checked);
+  RUN_TEST(test_an_input_only_pin_may_take_miso_and_rx_only);
+  RUN_TEST(test_usable_backup_pins_are_taken);
+  RUN_TEST(test_a_foreign_backup_keeps_the_radios_pins);
+  RUN_TEST(test_bad_saved_pins_take_the_defaults);
+  RUN_TEST(test_the_last_choice_is_taken_when_none_is_usable);
+  RUN_TEST(test_no_choices_does_not_underflow);
   return UNITY_END();
 }
