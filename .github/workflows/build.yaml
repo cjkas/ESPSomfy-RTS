@@ -12,7 +12,18 @@ permissions:
   contents: read
 
 jobs:
+  # A pull request runs nothing until a maintainer approves it: the pr-build
+  # environment has required reviewers (Settings > Environments). Pushes to
+  # main and releases use no environment and go straight through.
+  approve:
+    name: Approve PR build
+    runs-on: ubuntu-latest
+    environment: ${{ github.event_name == 'pull_request' && 'pr-build' || '' }}
+    steps:
+      - run: echo "Approved"
+
   test:
+    needs: approve
     name: Unit tests
     runs-on: ubuntu-latest
 
@@ -56,6 +67,7 @@ jobs:
           retention-days: 14
 
   webui:
+    needs: approve
     name: Web UI tests
     runs-on: ubuntu-latest
 
