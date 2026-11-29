@@ -19,8 +19,15 @@
 #define STATUS_EMIT_MS 30000
 // A roaming scan only moves to another AP at least this much stronger.
 #define ROAM_MIN_GAIN_DB 6
+// How long the device may be offline, with a network configured and no one
+// on the soft AP, before it restarts (#139).  Long enough for a router to
+// reboot.
+#define OFFLINE_RESTART_MS 900000
 class ESPNetwork {
   protected:
+    // millis() when the device was last online or didn't need to be.
+    uint32_t lastOnline = 0;
+    void restartIfOffline(conn_types_t ctype);
     unsigned long lastEmit = 0;
     unsigned long lastMDNS = 0;
     RssiBroadcast rssiBroadcast;

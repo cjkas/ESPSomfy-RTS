@@ -269,6 +269,40 @@ static void test_otaProven_not_without_network() {
 }
 
 /*********************************************************************
+ * wifiScanState
+ ********************************************************************/
+static void test_wifiScanState_running() {
+  TEST_ASSERT_TRUE(wifiScanState(-1) == wifi_scan_state_t::running);
+}
+static void test_wifiScanState_done_with_or_without_networks() {
+  TEST_ASSERT_TRUE(wifiScanState(0) == wifi_scan_state_t::done);
+  TEST_ASSERT_TRUE(wifiScanState(7) == wifi_scan_state_t::done);
+}
+static void test_wifiScanState_failed_ends_the_scan() {
+  // #139: -2 was taken for "not done yet", so the scan never ended and the
+  // device never scanned, or reconnected, again.
+  TEST_ASSERT_TRUE(wifiScanState(-2) == wifi_scan_state_t::failed);
+  TEST_ASSERT_TRUE(wifiScanState(-3) == wifi_scan_state_t::failed);
+}
+
+/*********************************************************************
+ * offlineRestartDue
+ ********************************************************************/
+static void test_offlineRestartDue_after_the_limit() {
+  TEST_ASSERT_FALSE(offlineRestartDue(true, 1000 + 899999, 1000, 900000));
+  TEST_ASSERT_TRUE(offlineRestartDue(true, 1000 + 900000, 1000, 900000));
+}
+static void test_offlineRestartDue_not_when_not_needed() {
+  // No network configured, or someone is on the soft AP.
+  TEST_ASSERT_FALSE(offlineRestartDue(false, 10000000, 0, 900000));
+}
+static void test_offlineRestartDue_across_the_millis_wrap() {
+  const uint32_t before = 0xFFFFFFFFUL - 1000;
+  TEST_ASSERT_FALSE(offlineRestartDue(true, (uint32_t)(before + 5000), before, 900000));
+  TEST_ASSERT_TRUE(offlineRestartDue(true, (uint32_t)(before + 900000), before, 900000));
+}
+
+/*********************************************************************
  * releaseAssetName
  ********************************************************************/
 static void test_releaseAssetName_matches_the_release_workflow() {
@@ -433,6 +467,12 @@ int main(int argc, char **argv) {
   RUN_TEST(test_otaProven_after_the_minimum_uptime_with_network);
   RUN_TEST(test_otaProven_not_before_the_minimum_uptime);
   RUN_TEST(test_otaProven_not_without_network);
+  RUN_TEST(test_wifiScanState_running);
+  RUN_TEST(test_wifiScanState_done_with_or_without_networks);
+  RUN_TEST(test_wifiScanState_failed_ends_the_scan);
+  RUN_TEST(test_offlineRestartDue_after_the_limit);
+  RUN_TEST(test_offlineRestartDue_not_when_not_needed);
+  RUN_TEST(test_offlineRestartDue_across_the_millis_wrap);
   RUN_TEST(test_releaseAssetName_matches_the_release_workflow);
   RUN_TEST(test_formatBacktrace_frames_the_dump_holds);
   RUN_TEST(test_formatBacktrace_garbage_depth_stays_in_bounds);

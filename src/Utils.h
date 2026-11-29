@@ -83,6 +83,16 @@ const char *wifiAuthModeName(uint8_t authMode);
 // update has proven itself: it has run for minUptimeMs and the network is
 // up.  Until then a reset rolls back to the previous firmware.
 bool otaProven(bool networkUp, unsigned long uptimeMs, unsigned long minUptimeMs);
+// What WiFi.scanComplete() says about an async scan.  -1 (WIFI_SCAN_RUNNING)
+// is still running.  -2 (WIFI_SCAN_FAILED) is a scan that failed, timed out
+// or whose results are gone.  It stays -2 until the next scan starts, so it
+// ends the scan as surely as a result does.  0 or more is done.
+enum class wifi_scan_state_t : uint8_t { running, done, failed };
+wifi_scan_state_t wifiScanState(int scanComplete);
+// Whether the device has been offline so long that only a restart is left
+// (#139).  needed: a network is configured and no one is on the soft AP.
+// lastOnlineMs: millis() when it was last online or not needed.
+bool offlineRestartDue(bool needed, uint32_t nowMs, uint32_t lastOnlineMs, uint32_t limitMs);
 // A release asset's name: "SomfyController.<kind>.esp32<chipModel>.bin", kind
 // "ino" for the firmware or "littlefs" for the web UI image, chipModel as in
 // ConfigSettings ("" for the ESP32, "s3", "c3", "c5", "c6", "p4", "p4es").

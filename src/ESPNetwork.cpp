@@ -113,6 +113,7 @@ void ESPNetwork::loop() {
   // Before the connection steps, which return early while connecting.
   clientScanLoop(*this);
   conn_types_t ctype = this->preferredConnType();
+  this->restartIfOffline(ctype);
   this->connect(ctype); // Connection timeout handled in connect function as well as the opening of the Soft AP if needed.
   if(this->connecting()) return; // If we are currently attempting to connect to something then we need to bail here.
   if(_apScanning) {
@@ -125,8 +126,15 @@ void ESPNetwork::loop() {
       WiFi.scanDelete();
     }
     else {
-      int16_t n = WiFi.scanComplete();
-      if( n >= 0) { // If the scan is complete but the WiFi isn't ready this can return 0.
+      const wifi_scan_state_t scan = wifiScanState(WiFi.scanComplete());
+      if(scan == wifi_scan_state_t::failed) {
+        // A failed scan has to end too, or none starts again and a lost
+        // connection is never picked up (#139).
+        ESP_LOGW(TAG, "WiFi STA scan failed, scanning again");
+        WiFi.scanDelete();
+        _apScanning = false;
+      }
+      else if(scan == wifi_scan_state_t::done) { // If the scan is complete but the WiFi isn't ready this can return 0.
         uint8_t bssid[6];
         int32_t channel = 0;
         if(this->getStrongestAP(settings.WIFI.ssid, bssid, &channel)) {
@@ -181,6 +189,23 @@ void ESPNetwork::loop() {
     if(SSDP.isStarted) SSDP.loop();
   }
   else if(!settings.ssdpBroadcast && SSDP.isStarted) SSDP.end();
+}
+// The last resort when the network code can't get back on its own: the task
+// watchdog never fires, as loop() keeps running, so nothing else would bring
+// the device back (#139).  An updated firmware that is restarted here before
+// it has proven itself rolls back.
+void ESPNetwork::restartIfOffline(conn_types_t ctype) {
+  const bool apClient = this->softAPOpened && WiFi.softAPgetStationNum() > 0;
+  const bool needed = ctype != conn_types_t::ap && !apClient;
+  const uint32_t now = millis();
+  if(!needed || this->connected()) {
+    this->lastOnline = now;
+    return;
+  }
+  if(rebootDelay.reboot || !offlineRestartDue(needed, now, this->lastOnline, OFFLINE_RESTART_MS)) return;
+  ESP_LOGE(TAG, "Offline for %us, restarting", (unsigned)((now - this->lastOnline) / 1000));
+  rebootDelay.reboot = true;
+  rebootDelay.rebootTime = now + 1000;
 }
 bool ESPNetwork::changeAP(const uint8_t *bssid, const int32_t channel) {
   resetTaskWdt(); // Make sure we do not reboot here.
