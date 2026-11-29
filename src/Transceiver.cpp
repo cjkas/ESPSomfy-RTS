@@ -62,7 +62,7 @@ struct TxQueueLock {
 // Whether this chip has the pin, can drive it when `output`, and it isn't one
 // the IDF reserved at start-up: the flash and PSRAM pins, which hang the chip
 // when the radio takes them over (#140).  esp_gpio_is_reserved() is in the
-// IDF's esp_private headers, so recheck it when the IDF is bumped (ADR 0003).
+// IDF's esp_private headers, so recheck it when the IDF is upgraded.
 // The web UI offers the pins of data-src/index.js's pinMaps: keep the two in
 // step.
 static bool chipPinUsable(uint8_t pin, bool output) {
@@ -717,13 +717,17 @@ void transceiver_config_t::apply() {
       scanEmitPending = true;
     }
     this->applyBoardPins();
-    radioBitLength = this->type;    
+    radioBitLength = this->type;
+    // Checked before any pin is touched: a pin that holds the flash hangs the
+    // chip, and a backup restored from another chip can hold one (#140).
+    // While they're refused, a generic radio isn't available either, so
+    // nothing transmits or receives on them.
+    radio_pin_problem_t bad;
+    const bool pinsUsable = !this->findUnusablePin(bad);
+    somfy.transceiver._pinsUsable = pinsUsable;
     if(this->enabled) {
       this->radioInit = false;
-      // Before any pin is touched: a pin that holds the flash hangs the chip,
-      // and a backup restored from another chip can hold one (#140).
-      radio_pin_problem_t bad;
-      if(this->findUnusablePin(bad)) {
+      if(!pinsUsable) {
         ESP_LOGE(TAG, "Radio %s is on GPIO%u, which this chip can't use for it: pick another pin", bad.name, bad.pin);
         return;
       }

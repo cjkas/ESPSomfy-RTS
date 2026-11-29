@@ -3,9 +3,9 @@
 #include <stdint.h>
 
 // Whether the integrated CC1101 is fit to use, whether a queued job may
-// still go on air, and whether the chip can use the radio's pins.  Every register is read in Transceiver.cpp and passed in,
-// so this is free of SPI and the RTOS and can be unit tested on the PC
-// (pio test -e native).
+// still go on air, and whether the chip can use the radio's pins.  Every
+// register is read in Transceiver.cpp and passed in, so this is free of SPI
+// and the RTOS and can be unit tested on the PC (pio test -e native).
 
 // What the radio reported after it was set up.
 struct radio_readings_t {

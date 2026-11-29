@@ -66,6 +66,9 @@ class Transceiver {
     friend struct transceiver_config_t;
     // Published under the radio lock; queue producers never wait on SPI.
     std::atomic<bool> _available{false};
+    // False while apply() refused the radio's pins (#140): nothing may then
+    // touch them, a generic radio included.
+    std::atomic<bool> _pinsUsable{true};
     static void handleReceive();
     static void txTask(void *arg);
     bool _received = false;
@@ -79,7 +82,7 @@ class Transceiver {
     void runJob(somfy_tx_job_t &job);
   public:
     transceiver_config_t config;
-    bool available() const { return BoardProfile::integratedRadio ? _available.load() : this->config.enabled; }
+    bool available() const { return BoardProfile::integratedRadio ? _available.load() : this->config.enabled && _pinsUsable.load(); }
     bool printBuffer = false;
     bool fromJSON(JsonObject& obj);
     // Swaps in, saves and applies the config.
