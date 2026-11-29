@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include "Utils.h"
+#include "NetPolicy.h"
 
 #ifndef ESPNetwork_h
 #define ESPNetwork_h
@@ -29,7 +30,9 @@
 class ESPNetwork {
   protected:
     OfflineWatch offlineWatch;
+    uint32_t lastOfflineCheck = 0;
     void restartIfOffline(conn_types_t ctype);
+    void closeSoftAPIfIdle();
     unsigned long lastEmit = 0;
     unsigned long lastMDNS = 0;
     RssiBroadcast rssiBroadcast;
@@ -37,7 +40,11 @@ class ESPNetwork {
     bool _connecting = false;
   public:
     unsigned long lastWifiScan = 0;
+    // What the event task reported, for loop() to set up.
+    PendingConnect pendingConnect;
     bool ethStarted = false;
+    // ETH.begin failed this boot, see preferredConn().
+    bool ethFailed = false;
     bool wifiFallback = false;
     bool softAPOpened = false;
     bool openingSoftAP = false;

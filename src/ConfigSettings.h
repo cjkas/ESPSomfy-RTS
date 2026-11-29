@@ -7,13 +7,7 @@
   #define FW_VERSION "v4.0.3" // Fallback if app_version.py script fails
 #endif
 
-enum class conn_types_t : byte {
-    unset = 0x00,
-    wifi = 0x01,
-    ethernet = 0x02,
-    ethernetpref = 0x03,
-    ap = 0x04
-};
+#include "ConnTypes.h"
 
 enum DeviceStatus {
   DS_OK = 0,
