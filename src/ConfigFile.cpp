@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <LittleFS.h>
 #include <Preferences.h>
+#include <iterator>
 #include "esp_log.h"
 #include "ConfigFile.h"
 #include "Utils.h"
@@ -568,12 +569,16 @@ bool ShadeConfigFile::restoreFile(SomfyShadeController *s, const char *filename,
     // The radio keeps its pins then, or takes this chip's defaults.
     transceiver_config_t defaults;
     defaults.setDefaultPins();
-    const radio_pins_t choices[] = { cfg.pins(), s->transceiver.config.pins(), defaults.pins() };
-    radio_pin_problem_t bad;
-    const uint8_t taken = cfg.setUsablePins(choices, 3, bad);
-    if(taken > 0)
-      ESP_LOGW(TAG, "The backup has the radio %s on GPIO%u, which this chip can't use: the radio %s", bad.name, bad.pin,
-        taken == 1 ? "keeps its pins" : "takes this chip's default pins");
+    enum : uint8_t { BACKUP_PINS, OWN_PINS, DEFAULT_PINS };
+    radio_pins_t choices[3];
+    choices[BACKUP_PINS] = cfg.pins();
+    choices[OWN_PINS] = s->transceiver.config.pins();
+    choices[DEFAULT_PINS] = defaults.pins();
+    radio_pin_problem_t problem;
+    const uint8_t chosen = cfg.setUsablePins(choices, std::size(choices), problem);
+    if(chosen != BACKUP_PINS)
+      ESP_LOGW(TAG, "The backup has the radio %s on GPIO%u, which this chip can't use: the radio %s", problem.name, problem.pin,
+        chosen == OWN_PINS ? "keeps its pins" : "takes this chip's default pins");
     s->transceiver.setConfig(cfg);
   }
   if(opts.settings || opts.network) settings.save();
