@@ -23,6 +23,7 @@
 #include "Utils.h"
 #include "../entryPoints/Web.h"
 #include "HttpAccess.h"
+#include "PinOffer.h"
 #if HAS_ETHERNET
 #include <ETH.h>
 #endif
@@ -80,6 +81,15 @@ static void writeHeader(ProtoWriter &w) {
   w.add(proto_field_t::hasOtaSlot, settings.hasOtaSlot);
   w.add(proto_field_t::fw, settings.fwVersion.name);
   w.add(proto_field_t::connType, net.connTypeName());
+  // The pins the UI's selects offer (PinOffer.h).
+  const pin_offer_t offer = offeredPins(chipPinUsable);
+  char pins[PIN_LIST_SIZE];
+  writePinList(pins, sizeof(pins), offer.inputs);
+  w.add(proto_field_t::inputPins, pins);
+  writePinList(pins, sizeof(pins), offer.outputs);
+  w.add(proto_field_t::outputPins, pins);
+  writeBootPins(pins, sizeof(pins));
+  w.add(proto_field_t::bootPins, pins);
 }
 static void writeMemory(ProtoWriter &w) {
   w.add(proto_field_t::freeHeap, ESP.getFreeHeap());
