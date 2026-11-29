@@ -6,9 +6,10 @@
 void setUp() {}
 void tearDown() {}
 
-// What chipPinUsable() says on the ESP32-C6: GPIO0-30 less the flash on 24-26 and 28-30; 27 is VDD_SPI.
+// What chipPinUsable() says on the ESP32-C6: GPIO0-30 less the flash on
+// 24-26 and 28-30, which leaves 0-23 and 27 (VDD_SPI, which PinOffer.h avoids).
 static bool chip(uint8_t pin, bool) {
-  return pin < 31 && !(pin >= 24 && pin <= 26) && !(pin >= 28 && pin <= 30);
+  return pin < 24 || pin == 27;
 }
 // The pins the web UI's pinMaps left out before the device sent its pins.
 static const uint8_t NOT_INPUT[] = { 24, 25, 26, 27, 28, 29, 30 };
