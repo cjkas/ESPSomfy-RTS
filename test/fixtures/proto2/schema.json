@@ -1,5 +1,5 @@
 {
- "hash": "422f9a6e",
+ "hash": "6ed63a48",
  "types": {
   "1": "hello",
   "2": "reply",
@@ -304,9 +304,19 @@
    "kind": "i",
    "default": 0
   },
+  "gb": {
+   "name": "bootPins",
+   "kind": "s",
+   "default": 0
+  },
   "gd": {
    "name": "gpioDown",
    "kind": "i",
+   "default": 0
+  },
+  "gi": {
+   "name": "inputPins",
+   "kind": "s",
    "default": 0
   },
   "gl": {
@@ -317,6 +327,11 @@
   "gm": {
    "name": "gpioMy",
    "kind": "i",
+   "default": 0
+  },
+  "go": {
+   "name": "outputPins",
+   "kind": "s",
    "default": 0
   },
   "gu": {

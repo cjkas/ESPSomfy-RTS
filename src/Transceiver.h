@@ -115,4 +115,7 @@ class Transceiver {
 // Bit length the radio was last set up for.  A frame sent without one
 // gets it.
 extern uint8_t radioBitLength;
+// Whether this chip has the pin, can drive it when `output`, and didn't
+// reserve it for the flash or PSRAM.
+bool chipPinUsable(uint8_t pin, bool output);
 #endif

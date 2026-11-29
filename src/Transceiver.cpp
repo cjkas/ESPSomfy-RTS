@@ -15,6 +15,7 @@
 #include "Utils.h"
 #include "RadioReadiness.h"
 #include "BootPins.h"
+#include "PinOffer.h"
 #include "ConfigSettings.h"
 #include "Somfy.h"
 #include "outputs/ProtoSocket.h"
@@ -66,10 +67,10 @@ struct TxQueueLock {
 // Whether this chip has the pin, can drive it when `output`, and it isn't one
 // the IDF reserved at start-up: the flash and PSRAM pins, which hang the chip
 // when the radio takes them over (#140).  esp_gpio_is_reserved() is in the
-// IDF's esp_private headers, so recheck it when the IDF is upgraded.
-// The web UI offers the pins of data-src/index.js's pinMaps: keep the two in
-// step.
-static bool chipPinUsable(uint8_t pin, bool output) {
+// IDF's esp_private headers, so recheck it when the IDF is upgraded.  The web
+// UI offers the pins it passes, less the ones PinOffer.h avoids.
+static_assert(PIN_OFFER_COUNT == SOC_GPIO_PIN_COUNT, "PinOffer.h has the wrong GPIO count for this chip");
+bool chipPinUsable(uint8_t pin, bool output) {
   if(pin >= SOC_GPIO_PIN_COUNT || !GPIO_IS_VALID_GPIO(pin)) return false;
   if(output && !GPIO_IS_VALID_OUTPUT_GPIO(pin)) return false;
 #if defined(CONFIG_IDF_TARGET_ESP32S3) && defined(CONFIG_SPIRAM_MODE_OCT)
