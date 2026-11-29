@@ -65,6 +65,24 @@ static void test_ethernet_on_a_chip_without_ethernet_uses_wifi() {
 }
 
 /*********************************************************************
+ * offlineCounts
+ ********************************************************************/
+static void test_offline_counts_for_wifi_and_ethernet() {
+  TEST_ASSERT_TRUE(offlineCounts(C::wifi, false));
+  TEST_ASSERT_TRUE(offlineCounts(C::ethernet, false));
+}
+static void test_offline_on_the_soft_ap_does_not_count() {
+  // No network set, or Ethernet without a link: it recovers on its own.
+  TEST_ASSERT_FALSE(offlineCounts(C::ap, false));
+}
+static void test_offline_counts_after_a_failed_eth_begin() {
+  // An Ethernet-only device on the soft AP after ETH.begin failed: only a
+  // restart tries it again (#148 review).
+  TEST_ASSERT_TRUE(offlineCounts(preferredConn(C::ethernet, false, true, false, false, true), true));
+  TEST_ASSERT_TRUE(offlineCounts(preferredConn(C::ethernetpref, false, true, false, false, true), true));
+}
+
+/*********************************************************************
  * PendingConnect
  ********************************************************************/
 static void test_pending_starts_empty() {
@@ -105,6 +123,9 @@ int main(int, char **) {
   RUN_TEST(test_ethernet_without_a_link_uses_the_soft_ap);
   RUN_TEST(test_ethernet_uses_the_soft_ap_when_eth_begin_failed);
   RUN_TEST(test_ethernet_on_a_chip_without_ethernet_uses_wifi);
+  RUN_TEST(test_offline_counts_for_wifi_and_ethernet);
+  RUN_TEST(test_offline_on_the_soft_ap_does_not_count);
+  RUN_TEST(test_offline_counts_after_a_failed_eth_begin);
   RUN_TEST(test_pending_starts_empty);
   RUN_TEST(test_pending_is_taken_once);
   RUN_TEST(test_pending_is_dropped_when_that_link_goes_down_first);

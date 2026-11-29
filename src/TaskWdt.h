@@ -5,7 +5,7 @@
 // Task watchdog calls that are safe from any task.
 //
 // Only loop() is subscribed to the watchdog.  Code it shares with other tasks
-// is not: the WiFi event task runs ESPNetwork::setConnected() and async_tcp
+// is not: the WiFi event task runs ESPNetwork::networkEvent() and async_tcp
 // runs the web and socket handlers.  A plain esp_task_wdt_reset() there logs
 // "esp_task_wdt_reset(707): task not found", and an esp_task_wdt_add() there
 // subscribes a task that nothing resets, so it panics once the timeout runs out.

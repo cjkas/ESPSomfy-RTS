@@ -6,8 +6,6 @@
 #ifndef ESPNetwork_h
 #define ESPNetwork_h
 
-//enum class conn_types_t : byte;
-
 #define CONNECT_TIMEOUT 20000
 #define SSID_SCAN_INTERVAL 600000
 // A weak signal moves a dBm or two all the time, so only broadcast real

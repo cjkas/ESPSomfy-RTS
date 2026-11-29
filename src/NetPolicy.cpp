@@ -22,3 +22,6 @@ conn_types_t preferredConn(conn_types_t configured, bool hasSsid, bool hasEthern
       return configured;
   }
 }
+bool offlineCounts(conn_types_t preferred, bool ethFailed) {
+  return preferred != conn_types_t::ap || ethFailed;
+}

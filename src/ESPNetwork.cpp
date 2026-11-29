@@ -95,8 +95,12 @@ void ESPNetwork::loop() {
   //    b. WiFi: Perform synchronous scan for APs related to the SSID.  If the SSID can be found then perform
   //       the connection process for the WiFi connection.
   //    c. SoftAP: This condition retains the Soft AP because no other connection method is available.
-  // Before the connection steps, which return early while connecting.
-  // A connection the event task reported: set it up here, see PendingConnect.
+  // Before all of that, on every pass:
+  //   - set up a connection the event task reported (PendingConnect);
+  //   - close the soft AP once WiFi is up and no one is on it;
+  //   - serve the client scan;
+  //   - restart if offline too long (restartIfOffline), as the connection
+  //     steps return early while connecting.
   const conn_types_t up = this->pendingConnect.take();
   if(up != conn_types_t::unset) this->setConnected(up);
   this->closeSoftAPIfIdle();
@@ -181,6 +185,12 @@ void ESPNetwork::loop() {
   }
   else if(!settings.ssdpBroadcast && SSDP.isStarted) SSDP.end();
 }
+// What the WiFi driver says, without waiting for the event task: whether the
+// station is associated with an AP.  Cheap, WiFi.RSSI() asks the same.
+static bool staAssociated() {
+  wifi_ap_record_t ap;
+  return esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+}
 // The last resort when the network code can't get back on its own: the task
 // watchdog never fires, as loop() keeps running, so nothing else would bring
 // the device back (#139).  An updated firmware that is restarted here before
@@ -193,13 +203,8 @@ void ESPNetwork::restartIfOffline(conn_types_t ctype) {
   // connected() goes by what the event task last reported.  Ask the driver
   // too, so a stuck event task still counts as offline.
   bool online = this->connected();
-  if(online && this->connType == conn_types_t::wifi) {
-    wifi_ap_record_t ap;
-    online = esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
-  }
-  // An Ethernet-only device without a link has fallen back to the soft AP, so
-  // ctype is ap and it doesn't count as offline.
-  if(!this->offlineWatch.due(online, ctype != conn_types_t::ap, this->softAPHasClient(), now,
+  if(online && this->connType == conn_types_t::wifi) online = staAssociated();
+  if(!this->offlineWatch.due(online, offlineCounts(ctype, this->ethFailed), this->softAPHasClient(), now,
     OFFLINE_RESTART_MS, OFFLINE_RESTART_AP_CLIENT_MS) || rebootDelay.reboot) return;
   ESP_LOGE(TAG, "Offline for %us, restarting", (unsigned)((now - this->offlineWatch.offlineSince) / 1000));
   rebootDelay.reboot = true;
@@ -249,6 +254,16 @@ void ESPNetwork::closeSoftAPIfIdle() {
 void ESPNetwork::setConnected(conn_types_t connType) {
   resetTaskWdt();
   this->connType = connType;
+  // WiFi may have dropped since the event task reported it, and its
+  // DISCONNECTED may already have set connType to unset, which the line above
+  // just undid.  The driver knows of the drop before that event is posted, so
+  // asking it after the write catches it.  A wrong connType would keep a
+  // hidden SSID from reconnecting (connect()).
+  if(connType == conn_types_t::wifi && !staAssociated()) {
+    ESP_LOGW(TAG, "WiFi dropped before it was set up");
+    this->connType = conn_types_t::unset;
+    return;
+  }
   this->connectTime = millis();
   connectRetries = 0;
   ESP_LOGI(TAG, "Setting connected...");
@@ -265,7 +280,9 @@ void ESPNetwork::setConnected(conn_types_t connType) {
   else if(this->connType == conn_types_t::ethernet) {
     // The wired link wins, so drop WiFi.
     if(WiFi.status() == WL_CONNECTED) WiFi.disconnect(true);
-    if(settings.IP.dhcp) {
+    // connectWired() calls this once the link is up, before DHCP has given an
+    // address.  The GOT_IP that follows copies the lease.
+    if(settings.IP.dhcp && (uint32_t)ETH.localIP() != 0) {
       settings.IP.ip = ETH.localIP();
       settings.IP.subnet = ETH.subnetMask();
       settings.IP.gateway = ETH.gatewayIP();

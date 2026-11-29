@@ -16,6 +16,13 @@
 conn_types_t preferredConn(conn_types_t configured, bool hasSsid, bool hasEthernet,
   bool linkUp, bool ethStarted, bool ethFailed);
 
+// Whether being offline counts toward the offline restart (OfflineWatch).
+// preferred is what preferredConn() returned.  The soft AP doesn't count, it
+// is where a device without a network belongs, and an Ethernet device without
+// a link recovers once the cable is in.  A failed ETH.begin does count: it is
+// only tried again after a restart.
+bool offlineCounts(conn_types_t preferred, bool ethFailed);
+
 // Hands a connection the network event task reports over to loop(), which
 // sets it up.  The event task runs its callbacks holding the core's event
 // mutex, so closing the soft AP or changing the WiFi mode there deadlocks it
