@@ -4,7 +4,7 @@
 #define configsettings_h
 
 #ifndef FW_VERSION
-  #define FW_VERSION "v4.0.3" // Fallback if app_version.py script fails
+  #define FW_VERSION "v4.0.4" // Fallback if app_version.py script fails
 #endif
 
 #include "ConnTypes.h"
