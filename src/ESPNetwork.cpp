@@ -73,26 +73,11 @@ bool ESPNetwork::setup() {
   return true;
 }
 conn_types_t ESPNetwork::preferredConnType() {
-  switch(settings.connType) {
-    case conn_types_t::wifi:    
-      return settings.WIFI.ssid[0] != '\0' ? conn_types_t::wifi : conn_types_t::ap;
-    case conn_types_t::unset:
-    case conn_types_t::ap:
-      return conn_types_t::ap;
 #if HAS_ETHERNET
-    case conn_types_t::ethernetpref:
-      return settings.WIFI.ssid[0] != '\0' && (!ETH.linkUp() && this->ethStarted) ? conn_types_t::wifi : conn_types_t::ethernet;
-    case conn_types_t::ethernet:
-      return ETH.linkUp() || !this->ethStarted ? conn_types_t::ethernet : conn_types_t::ap;
+  return preferredConn(settings.connType, settings.WIFI.ssid[0] != '\0', true, ETH.linkUp(), this->ethStarted, this->ethFailed);
 #else
-    // Stored by a backup or an older UI on a chip without Ethernet.
-    case conn_types_t::ethernetpref:
-    case conn_types_t::ethernet:
-      return settings.WIFI.ssid[0] != '\0' ? conn_types_t::wifi : conn_types_t::ap;
+  return preferredConn(settings.connType, settings.WIFI.ssid[0] != '\0', false, false, false, false);
 #endif
-    default:
-      return settings.connType; 
-  }
 }
 void ESPNetwork::loop() {
   // ORDER OF OPERATIONS:
@@ -110,23 +95,39 @@ void ESPNetwork::loop() {
   //    b. WiFi: Perform synchronous scan for APs related to the SSID.  If the SSID can be found then perform
   //       the connection process for the WiFi connection.
   //    c. SoftAP: This condition retains the Soft AP because no other connection method is available.
-  // Before the connection steps, which return early while connecting.
+  // Before all of that, on every pass:
+  //   - set up a connection the event task reported (PendingConnect);
+  //   - close the soft AP once WiFi is up and no one is on it;
+  //   - serve the client scan;
+  //   - restart if offline too long (restartIfOffline), as the connection
+  //     steps return early while connecting.
+  const conn_types_t up = this->pendingConnect.take();
+  if(up != conn_types_t::unset) this->setConnected(up);
+  this->closeSoftAPIfIdle();
   clientScanLoop(*this);
   conn_types_t ctype = this->preferredConnType();
+  this->restartIfOffline(ctype);
   this->connect(ctype); // Connection timeout handled in connect function as well as the opening of the Soft AP if needed.
   if(this->connecting()) return; // If we are currently attempting to connect to something then we need to bail here.
   if(_apScanning) {
     if(settings.WIFI.hidden ||                                    // This user has elected to use a hidden AP.
       (this->connected() && !settings.WIFI.roaming) ||            // We are already connected and should not be roaming.
-      (this->softAPOpened && WiFi.softAPgetStationNum() != 0) ||  // The Soft AP is open and a user is connected.
+      this->softAPHasClient() ||                                  // The Soft AP is open and a user is connected.
       (ctype != conn_types_t::wifi)) {                            // The Ethernet link is up so we should ignore this scan.
       ESP_LOGI(TAG, "Cancelling WiFi STA Scan...");
       _apScanning = false;
       WiFi.scanDelete();
     }
     else {
-      int16_t n = WiFi.scanComplete();
-      if( n >= 0) { // If the scan is complete but the WiFi isn't ready this can return 0.
+      const wifi_scan_state_t scan = wifiScanState(WiFi.scanComplete());
+      if(scan == wifi_scan_state_t::failed) {
+        // A failed scan has to end too, or none starts again and a lost
+        // connection is never picked up (#139).
+        ESP_LOGW(TAG, "WiFi STA scan failed, scanning again");
+        WiFi.scanDelete();
+        _apScanning = false;
+      }
+      else if(scan == wifi_scan_state_t::done) { // If the scan is complete but the WiFi isn't ready this can return 0.
         uint8_t bssid[6];
         int32_t channel = 0;
         if(this->getStrongestAP(settings.WIFI.ssid, bssid, &channel)) {
@@ -146,8 +147,10 @@ void ESPNetwork::loop() {
     }
   }
   if(!this->connecting() && !settings.WIFI.hidden && !_clientScanWanted && !_clientScanning) {
-    if((this->softAPOpened && WiFi.softAPgetStationNum() == 0) ||
-      (!this->connected() && ctype == conn_types_t::wifi)) {
+    // Not while someone is on the soft AP: the check above cancels that scan,
+    // so it would start and stop on every pass.
+    if((this->softAPOpened && !this->softAPHasClient()) ||
+      (!this->connected() && ctype == conn_types_t::wifi && !this->softAPHasClient())) {
       // If the Soft AP is opened and there are no clients connected then we need to scan for an AP.  If
       // our target exists we will exit out of the Soft AP and start that connection.  We are also
       // going to continuously scan when there is no connection and our preferred connection is wifi.
@@ -182,6 +185,31 @@ void ESPNetwork::loop() {
   }
   else if(!settings.ssdpBroadcast && SSDP.isStarted) SSDP.end();
 }
+// What the WiFi driver says, without waiting for the event task: whether the
+// station is associated with an AP.  Cheap, WiFi.RSSI() asks the same.
+static bool staAssociated() {
+  wifi_ap_record_t ap;
+  return esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+}
+// The last resort when the network code can't get back on its own: the task
+// watchdog never fires, as loop() keeps running, so nothing else would bring
+// the device back (#139).  An updated firmware that is restarted here before
+// it has proven itself rolls back.
+void ESPNetwork::restartIfOffline(conn_types_t ctype) {
+  const uint32_t now = millis();
+  // Minutes count here, so once a second is plenty.
+  if(now - this->lastOfflineCheck < 1000) return;
+  this->lastOfflineCheck = now;
+  // connected() goes by what the event task last reported.  Ask the driver
+  // too, so a stuck event task still counts as offline.
+  bool online = this->connected();
+  if(online && this->connType == conn_types_t::wifi) online = staAssociated();
+  if(!this->offlineWatch.due(online, offlineCounts(ctype, this->ethFailed), this->softAPHasClient(), now,
+    OFFLINE_RESTART_MS, OFFLINE_RESTART_AP_CLIENT_MS) || rebootDelay.reboot) return;
+  ESP_LOGE(TAG, "Offline for %us, restarting", (unsigned)((now - this->offlineWatch.offlineSince) / 1000));
+  rebootDelay.reboot = true;
+  rebootDelay.rebootTime = now + 1000;
+}
 bool ESPNetwork::changeAP(const uint8_t *bssid, const int32_t channel) {
   resetTaskWdt(); // Make sure we do not reboot here.
   if(SSDP.isStarted) SSDP.end();
@@ -210,21 +238,38 @@ void ESPNetwork::emitStatus() {
   else this->rssiBroadcast.sent(-100, -1);
   protoSocket.wifi();
 }
-// Runs on the WiFi/Ethernet event task, so it sends nothing on the socket.
-// loop() broadcasts the new status and a client that reconnects gets it in its
-// sync.
+// Closes the soft AP once WiFi is up and no one is on it, also when someone
+// was on it at the time WiFi connected.  loop() only: on the event task it
+// deadlocks (PendingConnect).
+void ESPNetwork::closeSoftAPIfIdle() {
+  if(!this->softAPOpened || this->connType != conn_types_t::wifi || !this->connected() || this->softAPHasClient()) return;
+  ESP_LOGI(TAG, "Closing the soft AP");
+  WiFi.softAPdisconnect(true);
+  WiFi.mode(WIFI_STA);
+  this->softAPOpened = false; // Before AP_STOP, so the next pass doesn't close it again.
+}
+// From loop(), for a connection the event task reported (PendingConnect) or
+// one connectWired() found.  loop() broadcasts the new status and a client
+// that reconnects gets it in its sync.
 void ESPNetwork::setConnected(conn_types_t connType) {
   resetTaskWdt();
   this->connType = connType;
+  // WiFi may have dropped since the event task reported it, and its
+  // DISCONNECTED may already have set connType to unset, which the line above
+  // just undid.  The driver knows of the drop before that event is posted, so
+  // asking it after the write catches it.  A wrong connType would keep a
+  // hidden SSID from reconnecting (connect()).
+  if(connType == conn_types_t::wifi && !staAssociated()) {
+    ESP_LOGW(TAG, "WiFi dropped before it was set up");
+    this->connType = conn_types_t::unset;
+    return;
+  }
   this->connectTime = millis();
   connectRetries = 0;
   ESP_LOGI(TAG, "Setting connected...");
   if(this->connType == conn_types_t::wifi) {
-    if(this->softAPOpened && WiFi.softAPgetStationNum() == 0) {
-      WiFi.softAPdisconnect(true);
-      WiFi.mode(WIFI_STA);
-    }
     this->_connecting = false;
+    this->closeSoftAPIfIdle(); // Once connected() is true.
     this->ssid = WiFi.SSID();
     this->mac = WiFi.BSSIDstr();
     this->strength = WiFi.RSSI();
@@ -233,6 +278,17 @@ void ESPNetwork::setConnected(conn_types_t connType) {
   }
 #if HAS_ETHERNET
   else if(this->connType == conn_types_t::ethernet) {
+    // The wired link wins, so drop WiFi.
+    if(WiFi.status() == WL_CONNECTED) WiFi.disconnect(true);
+    // connectWired() calls this once the link is up, before DHCP has given an
+    // address.  The GOT_IP that follows copies the lease.
+    if(settings.IP.dhcp && (uint32_t)ETH.localIP() != 0) {
+      settings.IP.ip = ETH.localIP();
+      settings.IP.subnet = ETH.subnetMask();
+      settings.IP.gateway = ETH.gatewayIP();
+      settings.IP.dns1 = ETH.dnsIP(0);
+      settings.IP.dns2 = ETH.dnsIP(1);
+    }
     if(this->softAPOpened) {
       ESP_LOGI(TAG, "Disconnecting from SoftAP");
       WiFi.softAPdisconnect(true);
@@ -367,6 +423,10 @@ bool ESPNetwork::connectWired() {
     if(!begun) {
       ESP_LOGE(TAG, "Ethernet Begin failed");
       this->ethStarted = false;
+      // Not tried again this boot, see preferredConn().  Not connecting
+      // either, or connectWiFi() below would return before WiFi.begin.
+      this->ethFailed = true;
+      this->_connecting = false;
       if(settings.connType == conn_types_t::ethernetpref) {
         this->wifiFallback = true;
         return connectWiFi();
@@ -409,7 +469,7 @@ void ESPNetwork::updateHostname() {
   }
 }
 bool ESPNetwork::connectWiFi(const uint8_t *bssid, const int32_t channel) {
-  if(this->softAPOpened && WiFi.softAPgetStationNum() > 0) {
+  if(this->softAPHasClient()) {
     // There is a client connected to the soft AP.  We do not want to close out the connection.  While both the
     // Soft AP and a wifi connection can coexist on ESP32 the performance is abysmal.
     WiFi.disconnect(false);
@@ -598,6 +658,7 @@ void ESPNetwork::networkEvent(WiFiEvent_t event) {
     }
     case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:    
       ESP_LOGI(TAG, "(evt) Disconnected from WiFi STA access point. Connecting: %d", net.connecting());
+      net.pendingConnect.cancel(conn_types_t::wifi);
       net.connType = conn_types_t::unset;
       net.disconnectTime = millis();
       net.clearConnecting();
@@ -605,32 +666,24 @@ void ESPNetwork::networkEvent(WiFiEvent_t event) {
     case ARDUINO_EVENT_WIFI_STA_AUTHMODE_CHANGE: ESP_LOGI(TAG, "(evt) Authentication mode of STA access point has changed"); break;
     case ARDUINO_EVENT_WIFI_STA_GOT_IP:
       ESP_LOGI(TAG, "(evt) Got WiFi STA IP: %s", WiFi.localIP().toString().c_str());
-      net.connType = conn_types_t::wifi;
-      net.connectTime = millis();
-      net.setConnected(conn_types_t::wifi);
+      // loop() sets it up: setConnected() closes the soft AP, which deadlocks
+      // this task (#139).
+      net.pendingConnect.post(conn_types_t::wifi);
       break;
     case ARDUINO_EVENT_WIFI_STA_LOST_IP:        ESP_LOGW(TAG, "Lost IP address and IP address is reset to 0"); break;
 #if HAS_ETHERNET
     case ARDUINO_EVENT_ETH_GOT_IP:
-      // If the Wifi is connected then drop that connection
-      if(WiFi.status() == WL_CONNECTED) WiFi.disconnect(true);
       ESP_LOGI(TAG, "Got Ethernet IP %s", ETH.localIP().toString().c_str());
-      net.connectTime = millis();
-      net.connType = conn_types_t::ethernet;
-      if(settings.IP.dhcp) {
-        settings.IP.ip = ETH.localIP();
-        settings.IP.subnet = ETH.subnetMask();
-        settings.IP.gateway = ETH.gatewayIP();
-        settings.IP.dns1 = ETH.dnsIP(0);
-        settings.IP.dns2 = ETH.dnsIP(1);
-      }
-      net.setConnected(conn_types_t::ethernet);
+      // loop() sets it up and drops WiFi: WiFi.disconnect(true) changes the
+      // WiFi mode, which deadlocks this task (#139).
+      net.pendingConnect.post(conn_types_t::ethernet);
       break;
     case ARDUINO_EVENT_ETH_CONNECTED:
       ESP_LOGI(TAG, "(evt) Ethernet Connected");
       break;
     case ARDUINO_EVENT_ETH_DISCONNECTED:
       ESP_LOGI(TAG, "(evt) Ethernet Disconnected");
+      net.pendingConnect.cancel(conn_types_t::ethernet);
       net.connType = conn_types_t::unset;
       net.disconnectTime = millis();
       net.clearConnecting();
@@ -641,6 +694,7 @@ void ESPNetwork::networkEvent(WiFiEvent_t event) {
       break;
     case ARDUINO_EVENT_ETH_STOP:
       ESP_LOGI(TAG, "(evt) Ethernet Stopped");
+      net.pendingConnect.cancel(conn_types_t::ethernet);
       net.connType = conn_types_t::unset;
       net.ethStarted = false;
       break;

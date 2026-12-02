@@ -1,11 +1,10 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include "Utils.h"
+#include "NetPolicy.h"
 
 #ifndef ESPNetwork_h
 #define ESPNetwork_h
-
-//enum class conn_types_t : byte;
 
 #define CONNECT_TIMEOUT 20000
 #define SSID_SCAN_INTERVAL 600000
@@ -19,8 +18,19 @@
 #define STATUS_EMIT_MS 30000
 // A roaming scan only moves to another AP at least this much stronger.
 #define ROAM_MIN_GAIN_DB 6
+// How long the device may be offline, with a network configured and no one
+// on the soft AP, before it restarts (#139).  Long enough for a router to
+// reboot.
+#define OFFLINE_RESTART_MS 900000
+// The same while someone is on the soft AP: time to set the device up, but
+// a phone that stays on the open soft AP can't keep it offline for good.
+#define OFFLINE_RESTART_AP_CLIENT_MS 3600000
 class ESPNetwork {
   protected:
+    OfflineWatch offlineWatch;
+    uint32_t lastOfflineCheck = 0;
+    void restartIfOffline(conn_types_t ctype);
+    void closeSoftAPIfIdle();
     unsigned long lastEmit = 0;
     unsigned long lastMDNS = 0;
     RssiBroadcast rssiBroadcast;
@@ -28,10 +38,16 @@ class ESPNetwork {
     bool _connecting = false;
   public:
     unsigned long lastWifiScan = 0;
+    // What the event task reported, for loop() to set up.
+    PendingConnect pendingConnect;
     bool ethStarted = false;
+    // ETH.begin failed this boot, see preferredConn().
+    bool ethFailed = false;
     bool wifiFallback = false;
     bool softAPOpened = false;
     bool openingSoftAP = false;
+    // Whether the soft AP is open and someone is on it.
+    bool softAPHasClient() const { return this->softAPOpened && WiFi.softAPgetStationNum() > 0; }
     conn_types_t connType = conn_types_t::unset;
     conn_types_t connTarget = conn_types_t::unset;
     bool connected();

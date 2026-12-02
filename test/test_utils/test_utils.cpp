@@ -269,6 +269,80 @@ static void test_otaProven_not_without_network() {
 }
 
 /*********************************************************************
+ * wifiScanState
+ ********************************************************************/
+static void test_wifiScanState_running() {
+  TEST_ASSERT_TRUE(wifiScanState(-1) == wifi_scan_state_t::running);
+}
+static void test_wifiScanState_done_with_or_without_networks() {
+  TEST_ASSERT_TRUE(wifiScanState(0) == wifi_scan_state_t::done);
+  TEST_ASSERT_TRUE(wifiScanState(7) == wifi_scan_state_t::done);
+}
+static void test_wifiScanState_failed_ends_the_scan() {
+  // #139: -2 was taken for "not done yet", so the scan never ended and the
+  // device never scanned, or reconnected, again.
+  TEST_ASSERT_TRUE(wifiScanState(-2) == wifi_scan_state_t::failed);
+  TEST_ASSERT_TRUE(wifiScanState(-3) == wifi_scan_state_t::failed);
+}
+
+/*********************************************************************
+ * OfflineWatch
+ ********************************************************************/
+static const uint32_t OFFLINE_LIMIT = 900000;
+static const uint32_t OFFLINE_AP_LIMIT = 3600000;
+// One loop() pass: online, network configured, soft AP client, now.
+static bool offlinePass(OfflineWatch &w, bool online, bool configured, bool apClient, uint32_t now) {
+  return w.due(online, configured, apClient, now, OFFLINE_LIMIT, OFFLINE_AP_LIMIT);
+}
+static void test_OfflineWatch_restarts_after_the_limit_offline() {
+  OfflineWatch w;
+  TEST_ASSERT_FALSE(offlinePass(w, true, true, false, 1000));
+  TEST_ASSERT_FALSE(offlinePass(w, false, true, false, 1000 + OFFLINE_LIMIT - 1));
+  TEST_ASSERT_TRUE(offlinePass(w, false, true, false, 1000 + OFFLINE_LIMIT));
+}
+static void test_OfflineWatch_being_online_starts_it_over() {
+  OfflineWatch w;
+  offlinePass(w, false, true, false, 0);
+  TEST_ASSERT_FALSE(offlinePass(w, true, true, false, OFFLINE_LIMIT - 1));
+  TEST_ASSERT_FALSE(offlinePass(w, false, true, false, 2 * OFFLINE_LIMIT - 2));
+  TEST_ASSERT_TRUE(offlinePass(w, false, true, false, 2 * OFFLINE_LIMIT - 1));
+}
+static void test_OfflineWatch_never_without_a_network_configured() {
+  // No SSID set, or an Ethernet-only device without a link: it is on the
+  // soft AP by design.
+  OfflineWatch w;
+  TEST_ASSERT_FALSE(offlinePass(w, false, false, false, 0));
+  TEST_ASSERT_FALSE(offlinePass(w, false, false, false, 10 * OFFLINE_AP_LIMIT));
+  TEST_ASSERT_FALSE(offlinePass(w, false, false, true, 20 * OFFLINE_AP_LIMIT));
+}
+static void test_OfflineWatch_waits_longer_for_a_soft_ap_client() {
+  OfflineWatch w;
+  offlinePass(w, false, true, true, 0);
+  TEST_ASSERT_FALSE(offlinePass(w, false, true, true, OFFLINE_LIMIT));
+  TEST_ASSERT_FALSE(offlinePass(w, false, true, true, OFFLINE_AP_LIMIT - 1));
+}
+static void test_OfflineWatch_a_soft_ap_client_cannot_hold_it_offline_for_good() {
+  // The soft AP is open: a phone that once joined it may stay on it (#148
+  // review).
+  OfflineWatch w;
+  offlinePass(w, false, true, true, 0);
+  TEST_ASSERT_TRUE(offlinePass(w, false, true, true, OFFLINE_AP_LIMIT));
+}
+static void test_OfflineWatch_client_leaving_after_the_limit_restarts() {
+  OfflineWatch w;
+  offlinePass(w, false, true, true, 0);
+  TEST_ASSERT_FALSE(offlinePass(w, false, true, true, 2 * OFFLINE_LIMIT));
+  TEST_ASSERT_TRUE(offlinePass(w, false, true, false, 2 * OFFLINE_LIMIT + 1));
+}
+static void test_OfflineWatch_across_the_millis_wrap() {
+  OfflineWatch w;
+  const uint32_t before = 0xFFFFFFFFUL - 1000;
+  offlinePass(w, true, true, false, before);
+  TEST_ASSERT_FALSE(offlinePass(w, false, true, false, (uint32_t)(before + 5000)));
+  TEST_ASSERT_TRUE(offlinePass(w, false, true, false, (uint32_t)(before + OFFLINE_LIMIT)));
+}
+
+/*********************************************************************
  * releaseAssetName
  ********************************************************************/
 static void test_releaseAssetName_matches_the_release_workflow() {
@@ -433,6 +507,16 @@ int main(int argc, char **argv) {
   RUN_TEST(test_otaProven_after_the_minimum_uptime_with_network);
   RUN_TEST(test_otaProven_not_before_the_minimum_uptime);
   RUN_TEST(test_otaProven_not_without_network);
+  RUN_TEST(test_wifiScanState_running);
+  RUN_TEST(test_wifiScanState_done_with_or_without_networks);
+  RUN_TEST(test_wifiScanState_failed_ends_the_scan);
+  RUN_TEST(test_OfflineWatch_restarts_after_the_limit_offline);
+  RUN_TEST(test_OfflineWatch_being_online_starts_it_over);
+  RUN_TEST(test_OfflineWatch_never_without_a_network_configured);
+  RUN_TEST(test_OfflineWatch_waits_longer_for_a_soft_ap_client);
+  RUN_TEST(test_OfflineWatch_a_soft_ap_client_cannot_hold_it_offline_for_good);
+  RUN_TEST(test_OfflineWatch_client_leaving_after_the_limit_restarts);
+  RUN_TEST(test_OfflineWatch_across_the_millis_wrap);
   RUN_TEST(test_releaseAssetName_matches_the_release_workflow);
   RUN_TEST(test_formatBacktrace_frames_the_dump_holds);
   RUN_TEST(test_formatBacktrace_garbage_depth_stays_in_bounds);
