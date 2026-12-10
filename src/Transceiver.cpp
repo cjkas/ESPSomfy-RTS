@@ -64,6 +64,30 @@ struct TxQueueLock {
   TxQueueLock() { if(txQueueMutex) xSemaphoreTake(txQueueMutex, portMAX_DELAY); }
   ~TxQueueLock() { if(txQueueMutex) xSemaphoreGive(txQueueMutex); }
 };
+// Raises the radio task above everything else on its core for one whole
+// transmission: the wake-up pulse, every frame and the silences between them.
+// The bits are timed with busy waits, and tasks that can run on the radio's
+// core (lwIP's tcpip thread at 18, among others) preempt the radio task at
+// TX_TASK_PRIORITY.  A preempted edge corrupts the frame, and a stretched
+// silence makes the motor take the repeats for separate short presses: a
+// venetian blind then only tilts a slat step instead of travelling.  Boosting
+// per frame is not enough, because the starved tasks then run in the
+// silences.  Only on dual-core chips, where WiFi and AsyncTCP keep the other
+// core: on a single core it would hold up WiFi for the whole transmission.
+#ifndef TX_BOOST_PRIORITY
+#define TX_BOOST_PRIORITY (configMAX_PRIORITIES - 1)
+#endif
+struct TxPriorityBoost {
+#if CONFIG_FREERTOS_UNICORE
+  TxPriorityBoost() {}
+#else
+  UBaseType_t prio;
+  TxPriorityBoost() : prio(uxTaskPriorityGet(NULL)) { vTaskPrioritySet(NULL, TX_BOOST_PRIORITY); }
+  ~TxPriorityBoost() { vTaskPrioritySet(NULL, this->prio); }
+#endif
+  TxPriorityBoost(const TxPriorityBoost&) = delete;
+  TxPriorityBoost& operator=(const TxPriorityBoost&) = delete;
+};
 // Whether this chip has the pin, can drive it when `output`, and it isn't one
 // the IDF reserved at start-up: the flash and PSRAM pins, which hang the chip
 // when the radio takes them over (#140).  esp_gpio_is_reserved() is in the
@@ -960,6 +984,7 @@ bool Transceiver::transmitJob(somfy_tx_job_t &job) {
   somfy_tx_t &tx = job.tx;
   bool complete = true;
   this->beginTransmit();
+  TxPriorityBoost boost;
   this->sendFrame(tx.payload, tx.hwsync, tx.bit_length);
   for(uint8_t i = 0; i < job.repeats; i++) {
     bool keep;
