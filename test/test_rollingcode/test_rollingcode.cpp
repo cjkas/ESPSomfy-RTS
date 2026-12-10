@@ -36,15 +36,21 @@ static void test_reading_does_not_use_up_a_code() {
   TEST_ASSERT_EQUAL_UINT16(8, next(true, 7, store));
   TEST_ASSERT_EQUAL_UINT16(8, next(true, 7, store));
 }
-static void test_wraps_to_zero_after_0xFFFF() {
-  // Current behaviour, kept on purpose for now: the code after 0xFFFF is 0.
+static void test_skips_zero_after_0xFFFF() {
   // Our own decoder rejects a zero rolling code (see
-  // test_rejects_zero_rolling_code_except_sensor in test_frame), so a remote
-  // that gets this far sends one frame other receivers may ignore.
+  // test_rejects_zero_rolling_code_except_sensor in test_frame), and 0 means
+  // "don't send", so the code after 0xFFFF is 1.
   FakeStore store;
   store.code = 0xFFFF;
-  TEST_ASSERT_EQUAL_UINT16(0, next(false, 0, store));
-  TEST_ASSERT_EQUAL_UINT16(0, next(true, 0xFFFF, store));
+  TEST_ASSERT_EQUAL_UINT16(1, next(false, 0, store));
+  TEST_ASSERT_EQUAL_UINT16(1, next(true, 0xFFFF, store));
+}
+static void test_an_unreadable_store_gives_no_code() {
+  // Reading 0 instead would send code 1 and put the remote behind the motor.
+  TEST_ASSERT_EQUAL_UINT16(0, nextRollingCode(false, 7, []() -> int32_t { return -1; }));
+}
+static void test_a_synced_remote_does_not_need_the_store() {
+  TEST_ASSERT_EQUAL_UINT16(8, nextRollingCode(true, 7, []() -> int32_t { return -1; }));
 }
 
 // NVS is newer than shades.cfg, so a load keeps the higher code.
@@ -64,7 +70,9 @@ int main(int argc, char **argv) {
   RUN_TEST(test_unsynced_reads_the_store);
   RUN_TEST(test_synced_never_reads_the_store);
   RUN_TEST(test_reading_does_not_use_up_a_code);
-  RUN_TEST(test_wraps_to_zero_after_0xFFFF);
+  RUN_TEST(test_skips_zero_after_0xFFFF);
+  RUN_TEST(test_an_unreadable_store_gives_no_code);
+  RUN_TEST(test_a_synced_remote_does_not_need_the_store);
   RUN_TEST(test_a_load_keeps_the_higher_rolling_code);
   RUN_TEST(test_a_restore_takes_the_backups_rolling_code);
   return UNITY_END();

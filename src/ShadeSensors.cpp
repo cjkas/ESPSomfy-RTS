@@ -5,6 +5,7 @@
 static bool due(uint32_t start, uint32_t now, uint32_t timeoutMs) {
   return start != 0 && now - start >= timeoutMs;
 }
+bool ShadeSensors::predictMoves = SOMFY_SIMULATE_SENSOR_MOVES;
 void ShadeSensors::clear() { *this = ShadeSensors(); }
 void ShadeSensors::onSensorFrame(bool wasSunny, bool wasWindy, bool sunny, bool windy, uint32_t now) {
   if(sunny) {
@@ -43,6 +44,7 @@ void ShadeSensors::onSensorFrame(bool wasSunny, bool wasWindy, bool sunny, bool 
 }
 SensorMove ShadeSensors::check(bool sunFlag, bool sunny, bool windy, uint32_t now) {
   SensorMove move = SensorMove::none;
+  if(!predictMoves) return move;
   if(sunFlag) {
     if(sunny && !windy) {
       // Sunny and calm, so the shade should be extended.
@@ -67,7 +69,7 @@ SensorMove ShadeSensors::check(bool sunFlag, bool sunny, bool windy, uint32_t no
   return move;
 }
 SensorMove ShadeSensors::onSunFlag(bool sunny, bool windy) const {
-  if(windy) return SensorMove::none;
+  if(!predictMoves || windy) return SensorMove::none;
   if(sunny && this->sunDone) return SensorMove::extend;
   if(!sunny && this->noSunDone) return SensorMove::retract;
   return SensorMove::none;
@@ -87,5 +89,5 @@ SensorTargets sensorTargets(SensorMove move, tilt_types tilt, float myPos, float
   return t;
 }
 bool ShadeSensors::windBlocksDown(uint32_t now) const {
-  return this->windLast != 0 && now - this->windLast < SOMFY_NO_WIND_REMOTE_TIMEOUT;
+  return predictMoves && this->windLast != 0 && now - this->windLast < SOMFY_NO_WIND_REMOTE_TIMEOUT;
 }
