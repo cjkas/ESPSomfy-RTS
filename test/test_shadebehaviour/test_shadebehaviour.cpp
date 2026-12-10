@@ -132,14 +132,16 @@ struct Rig {
       this->b.tick(this->now);
     }
   }
-  void sensorFrame(bool sunny, bool windy) {
+  // A sensor sends each status several times in a row: frames is how many of
+  // them are heard.
+  void sensorFrame(bool sunny, bool windy, uint8_t frames = 2) {
     somfy_frame_t frame;
     frame.valid = true;
     frame.cmd = somfy_commands::Sensor;
     frame.remoteAddress = ADDRESS;
     // The sensor's bits ride in the rolling code, shifted down by four.
     frame.rollingCode = (sunny ? 0x02 : 0) | (windy ? 0x01 : 0);
-    this->b.onFrame(frame, false, this->now);
+    for(uint8_t i = 0; i < frames; i++) this->b.onFrame(frame, false, this->now);
   }
 };
 
@@ -405,6 +407,22 @@ static void test_wind_blocks_a_remote_down() {
   r.press(somfy_commands::Down);
   ASSERT_POS(0, r.st().target);
 }
+static void test_a_single_sensor_frame_changes_nothing() {
+  // One corrupted frame that passed the checksum mustn't raise a wind alarm.
+  Rig r;
+  r.b.restore(80, 0, -1, -1);
+  r.sensorFrame(false, true, 1);
+  TEST_ASSERT_EQUAL(0, r.events.sensorFlags);
+  TEST_ASSERT_FALSE(r.st().stateFlags & static_cast<uint8_t>(somfy_flags_t::Windy));
+  r.run(2100);
+  ASSERT_POS(80, r.st().target);
+}
+static void test_every_repeat_from_the_second_applies_the_status() {
+  Rig r;
+  r.sensorFrame(false, true, 4);
+  TEST_ASSERT_TRUE(r.st().stateFlags & static_cast<uint8_t>(somfy_flags_t::Windy));
+  TEST_ASSERT_EQUAL(3, r.events.sensorFlags);
+}
 static void test_wind_retracts_the_shade() {
   Rig r;
   r.b.restore(80, 0, -1, -1);
@@ -668,6 +686,8 @@ int main(int argc, char **argv) {
   RUN_TEST(test_web_step_uses_the_step_size_sent);
   RUN_TEST(test_wind_blocks_a_remote_down);
   RUN_TEST(test_wind_retracts_the_shade);
+  RUN_TEST(test_a_single_sensor_frame_changes_nothing);
+  RUN_TEST(test_every_repeat_from_the_second_applies_the_status);
   RUN_TEST(test_sun_flag_frame_turns_it_on_and_saves);
   RUN_TEST(test_integrated_tilt_turns_the_slats_first);
   RUN_TEST(test_today_integrated_tilt_turns_back_after_a_lift_target);
