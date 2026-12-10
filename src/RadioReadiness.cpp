@@ -16,6 +16,14 @@ rx_outcome_t radioRxOutcome(uint8_t marcstate, uint8_t attempt, uint8_t maxAttem
   return attempt + 1 < maxAttempts ? rx_outcome_t::retry : rx_outcome_t::unavailable;
 }
 
+radio_init_step_t radioInitStep(bool lastCompleted, uint8_t hangs, uint8_t maxTries) {
+  radio_init_step_t step;
+  if(lastCompleted) return step;
+  step.hangs = hangs < 255 ? (uint8_t)(hangs + 1) : hangs;
+  step.init = step.hangs < maxTries;
+  return step;
+}
+
 bool radioMayTransmit(bool integratedRadio, bool radioAvailable) {
   return !integratedRadio || radioAvailable;
 }

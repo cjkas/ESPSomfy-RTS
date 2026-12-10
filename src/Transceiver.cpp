@@ -768,14 +768,20 @@ void transceiver_config_t::apply() {
         return;
       }
       if(!BoardProfile::prepareRadio(this->frequency)) return;
-      bool radioInit = true;
       pref.begin("CC1101");
-      radioInit = pref.getBool("radioInit", true);
-      // If the radio locks up then we can simply reboot and re-enable the radio.
-      pref.putBool("radioInit", false);
+      // radioInit is left false while the setup runs, so a boot that hangs in
+      // it shows on the next one.  It gets a few more tries before the radio
+      // stays off; saving the radio settings starts the count again.
+      const radio_init_step_t step = radioInitStep(pref.getBool("radioInit", true), pref.getUChar("initHangs", 0), RADIO_INIT_TRIES);
+      pref.putUChar("initHangs", step.hangs);
+      if(step.init) pref.putBool("radioInit", false);
       this->radioInit = false;
       pref.end();
-      if(!radioInit) return;
+      if(!step.init) {
+        ESP_LOGE(TAG, "The radio setup hung on the last %u boots, so the radio stays off: save the radio settings to try again", step.hangs);
+        return;
+      }
+      if(step.hangs > 0) ESP_LOGW(TAG, "The radio setup hung on the last boot, trying again (%u of %u)", step.hangs, RADIO_INIT_TRIES - 1);
       ESP_LOGD(TAG, "Applying radio settings - Setting Data Pins RX:%u TX:%u", this->RXPin, this->TXPin);
       // The pins the CC1101 drives: at power-up GDO0 puts out a clock, GDO2
       // CHIP_RDYn, and SO follows CHIP_RDYn while CSN is low.  Once it is
@@ -843,6 +849,7 @@ void transceiver_config_t::apply() {
       }
       pref.begin("CC1101");
       pref.putBool("radioInit", true);
+      pref.putUChar("initHangs", 0);
       pref.end();
       
     }
