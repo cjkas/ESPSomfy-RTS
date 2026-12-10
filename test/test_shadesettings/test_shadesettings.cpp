@@ -66,6 +66,14 @@ static void test_defaults() {
   TEST_ASSERT_EQUAL_UINT8(1, remote.repeats);
 }
 
+static void test_a_load_drops_the_sensor_state() {
+  TEST_ASSERT_EQUAL_HEX8(0, loadedShadeFlags(WINDY | SUNNY | DEMO_MODE));
+}
+static void test_a_load_keeps_the_settings_and_the_sun_flag() {
+  const uint8_t kept = SUN_FLAG | SUN_SENSOR | LIGHT | LIGHTED | SIM_MY;
+  TEST_ASSERT_EQUAL_HEX8(kept, loadedShadeFlags(kept | WINDY | SUNNY | DEMO_MODE));
+}
+
 int main(int argc, char **argv) {
   UNITY_BEGIN();
   RUN_TEST(test_every_byte_comes_back_unchanged);
@@ -73,5 +81,7 @@ int main(int argc, char **argv) {
   RUN_TEST(test_state_bits_stay_state);
   RUN_TEST(test_join_ignores_setting_bits_in_the_state);
   RUN_TEST(test_defaults);
+  RUN_TEST(test_a_load_drops_the_sensor_state);
+  RUN_TEST(test_a_load_keeps_the_settings_and_the_sun_flag);
   return UNITY_END();
 }
