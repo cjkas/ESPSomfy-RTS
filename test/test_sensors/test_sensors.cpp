@@ -6,7 +6,7 @@
 static const bool SUN_FLAG = true;
 static const uint32_t T0 = 1000;
 
-void setUp() {}
+void setUp() { ShadeSensors::predictMoves = true; }
 void tearDown() {}
 
 // Sensors that have just reported sun, with no wind, at T0.
@@ -178,6 +178,22 @@ static void test_no_move_sets_nothing() {
   TEST_ASSERT_FALSE(t.setTilt);
 }
 
+/*********************************************************************
+ * without predicting the motor's moves
+ ********************************************************************/
+static void test_without_prediction_wind_moves_nothing() {
+  ShadeSensors::predictMoves = false;
+  ShadeSensors s;
+  s.onSensorFrame(false, false, false, true, T0);
+  ASSERT_MOVE(SensorMove::none, s.check(SUN_FLAG, false, true, T0 + SOMFY_WIND_TIMEOUT));
+  TEST_ASSERT_FALSE(s.windBlocksDown(T0 + 1));
+}
+static void test_without_prediction_sun_moves_nothing() {
+  ShadeSensors::predictMoves = false;
+  ShadeSensors s = sunnyAt(T0);
+  ASSERT_MOVE(SensorMove::none, s.check(SUN_FLAG, true, false, T0 + SOMFY_SUN_TIMEOUT));
+  ASSERT_MOVE(SensorMove::none, s.onSunFlag(true, false));
+}
 int main(int argc, char **argv) {
   (void)argc;
   (void)argv;
@@ -203,5 +219,7 @@ int main(int argc, char **argv) {
   RUN_TEST(test_lift_shade_retracts_fully);
   RUN_TEST(test_tilt_only_shade_only_moves_its_tilt);
   RUN_TEST(test_no_move_sets_nothing);
+  RUN_TEST(test_without_prediction_wind_moves_nothing);
+  RUN_TEST(test_without_prediction_sun_moves_nothing);
   return UNITY_END();
 }
