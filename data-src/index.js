@@ -1915,6 +1915,7 @@ var wifi = new Wifi();
 class Somfy {
     initialized = false;
     frames = [];
+    linkFrames = new LinkFrames();
     shadeTypes = [
         { type: 0, name: 'Roller Shade', ico: 'icss-window-shade', lift: true, sun: true, fcmd: true, fpos: true },
         { type: 1, name: 'Blind', ico: 'icss-window-blind', lift: true, tilt: true, sun: true, fcmd: true, fpos: true },
@@ -2804,6 +2805,9 @@ class Somfy {
         document.getElementById('spanRssi').innerHTML = frame.rssi;
         document.getElementById('spanFrameCount').innerHTML = parseInt(document.getElementById('spanFrameCount').innerHTML, 10) + 1;
         let lnk = document.getElementById('divLinking');
+        let lnkRepeater = lnk ? null : document.getElementById('divLinkRepeater');
+        // Only a remote heard twice, from valid frames, is linked.
+        if ((lnk || lnkRepeater) && !this.linkFrames.offer(frame, Date.now())) lnk = lnkRepeater = null;
         if (lnk) {
             let obj = {
                 shadeId: parseInt(lnk.dataset.shadeid, 10),
@@ -2817,14 +2821,11 @@ class Somfy {
                 else if (shade) this.setLinkedRemotesList(shade);
             });
         }
-        else {
-            lnk = document.getElementById('divLinkRepeater');
-            if (lnk) {
-                lnk.remove();
-                sendEdit('linkRepeater', { remoteAddress: frame.address }, null, (err) => {
-                    if (err) ui.serviceError(err);
-                });
-            }
+        else if (lnkRepeater) {
+            lnkRepeater.remove();
+            sendEdit('linkRepeater', { remoteAddress: frame.address }, null, (err) => {
+                if (err) ui.serviceError(err);
+            });
         }
         let frames = document.getElementById('divFrames');
         let row = document.createElement('div');
