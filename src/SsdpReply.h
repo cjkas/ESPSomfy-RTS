@@ -62,4 +62,10 @@ inline const char *ssdpReplySt(const char *searchSt, response_types_t type, cons
 inline bool ssdpReplyDue(uint32_t now, uint32_t sendTime) {
   return static_cast<int32_t>(now - sendTime) >= 0;
 }
+
+// Coalescing searches must never postpone a queued reply. Both deadlines
+// are close enough to compare with the same wrap-safe check as dispatch.
+inline uint32_t ssdpEarlierDeadline(uint32_t queued, uint32_t incoming) {
+  return ssdpReplyDue(incoming, queued) ? queued : incoming;
+}
 #endif

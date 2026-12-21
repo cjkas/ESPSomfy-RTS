@@ -84,6 +84,21 @@ static void test_a_reply_is_due_across_millis_wrapping() {
   TEST_ASSERT_TRUE(ssdpReplyDue(1500, sendTime));
 }
 
+static void test_unicast_advances_a_pending_multicast_reply() {
+  const uint32_t now = 1000;
+  const uint32_t deadline = ssdpEarlierDeadline(now + 4000, now);
+  TEST_ASSERT_TRUE(ssdpReplyDue(now, deadline));
+}
+static void test_retries_keep_the_earliest_deadline() {
+  TEST_ASSERT_EQUAL_UINT32(1500, ssdpEarlierDeadline(5000, 1500));
+  TEST_ASSERT_EQUAL_UINT32(1500, ssdpEarlierDeadline(1500, 5000));
+}
+static void test_duplicate_deadlines_across_millis_wrap() {
+  const uint32_t before = 0xFFFFFFF0u;
+  TEST_ASSERT_EQUAL_UINT32(before, ssdpEarlierDeadline(100, before));
+  TEST_ASSERT_EQUAL_UINT32(before, ssdpEarlierDeadline(before, 100));
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_search_kinds);
@@ -98,5 +113,8 @@ int main(int, char **) {
   RUN_TEST(test_a_short_buffer_truncates_the_uuid_st);
   RUN_TEST(test_a_reply_is_due_from_its_send_time);
   RUN_TEST(test_a_reply_is_due_across_millis_wrapping);
+  RUN_TEST(test_unicast_advances_a_pending_multicast_reply);
+  RUN_TEST(test_retries_keep_the_earliest_deadline);
+  RUN_TEST(test_duplicate_deadlines_across_millis_wrap);
   return UNITY_END();
 }

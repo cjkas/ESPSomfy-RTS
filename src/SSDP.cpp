@@ -164,11 +164,13 @@ void UPNPDeviceType::setChipId(uint32_t chipId) {
 }
 SSDPClass::SSDPClass():sendQueue{false, INADDR_NONE, 0, nullptr, false, 0, "", response_types_t::root} {}
 SSDPClass::~SSDPClass() { end(); this->isStarted = false; }
-bool SSDPClass::begin() { 
+bool SSDPClass::begin() {
+  if(this->_server.connected()) this->end();
+  portENTER_CRITICAL(&this->_queueMux);
   for(int i = 0; i < SSDP_QUEUE_SIZE; i++) {
     this->sendQueue[i].waiting = false;
   }
-  if(this->_server.connected()) this->end();
+  portEXIT_CRITICAL(&this->_queueMux);
   //assert(NULL == _server);
   if(_server.connected()) {
     #ifdef DEBUG_SSDP
@@ -221,7 +223,7 @@ void SSDPClass::end() {
   }
 }
 UPNPDeviceType* SSDPClass::getDeviceType(uint8_t ndx) { if(ndx < this->m_cdeviceTypes) return &this->deviceTypes[ndx];  return nullptr; }
-UPNPDeviceType* SSDPClass::findDeviceByType(const char *devType) { 
+UPNPDeviceType* SSDPClass::findDeviceByType(const char *devType) {
   for(uint8_t i = 0; i < this->m_cdeviceTypes; i++) {
     if (strcasecmp(devType, this->deviceTypes[i].deviceType) == 0) return &this->deviceTypes[i];
   }
@@ -597,7 +599,8 @@ void SSDPClass::_addToSendQueue(IPAddress addr, uint16_t port, UPNPDeviceType *d
     }
     else if(q->address == addr && q->port == port && q->responseType == responseType &&
         strncmp(q->st, st, sizeof(q->st) - 1) == 0) {
-      // Already queued for the same searcher.
+      // A unicast retry can arrive while a multicast reply is waiting.
+      q->sendTime = ssdpEarlierDeadline(q->sendTime, sendTime);
       slot = -2;
       break;
     }
