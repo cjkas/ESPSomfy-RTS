@@ -62,12 +62,14 @@ static void test_round_trip_56bit_commands() {
     somfy_commands::SunFlag, somfy_commands::Flag, somfy_commands::Toggle, somfy_commands::Sensor
   };
   for(somfy_commands cmd : cmds) {
-    somfy_frame_t f = makeFrame(cmd, ADDR, 0x1234);
+    // A sensor's rolling code field only holds its status bits.
+    const uint16_t code = cmd == somfy_commands::Sensor ? 0x0005 : 0x1234;
+    somfy_frame_t f = makeFrame(cmd, ADDR, code);
     somfy_frame_t d = roundTrip(f);
     TEST_ASSERT_TRUE_MESSAGE(d.valid, translateSomfyCommand(cmd).c_str());
     ASSERT_CMD(cmd, d.cmd);
     TEST_ASSERT_EQUAL_HEX32(ADDR, d.remoteAddress);
-    TEST_ASSERT_EQUAL_HEX16(0x1234, d.rollingCode);
+    TEST_ASSERT_EQUAL_HEX16(code, d.rollingCode);
     TEST_ASSERT_EQUAL_HEX8(f.encKey, d.encKey);
     TEST_ASSERT_EQUAL(radio_proto::RTS, d.proto);
   }
@@ -145,6 +147,17 @@ static void test_rejects_zero_rolling_code_except_sensor() {
   TEST_ASSERT_FALSE(roundTrip(makeFrame(somfy_commands::Up, ADDR, 0)).valid);
   // Sensor frames carry flags in the rolling code so 0 is fine.
   TEST_ASSERT_TRUE(roundTrip(makeFrame(somfy_commands::Sensor, ADDR, 0)).valid);
+}
+static void test_sensor_status_bits_are_valid() {
+  for(uint16_t status = 0; status <= 0x0F; status++)
+    TEST_ASSERT_TRUE(roundTrip(makeFrame(somfy_commands::Sensor, ADDR, status)).valid);
+  TEST_ASSERT_TRUE(roundTrip(makeFrame(somfy_commands::Sensor, ADDR, 0x0003, 80)).valid);
+}
+static void test_rejects_sensor_frame_with_bits_above_the_status() {
+  // What a corrupted frame that slips past the 4-bit checksum looks like.
+  TEST_ASSERT_FALSE(roundTrip(makeFrame(somfy_commands::Sensor, ADDR, 0x0010)).valid);
+  TEST_ASSERT_FALSE(roundTrip(makeFrame(somfy_commands::Sensor, ADDR, 0x8001)).valid);
+  TEST_ASSERT_FALSE(roundTrip(makeFrame(somfy_commands::Sensor, ADDR, 0x1234, 80)).valid);
 }
 static void test_rejects_zero_key() {
   somfy_frame_t f = makeFrame(somfy_commands::Up, ADDR, 0x1234);
@@ -261,6 +274,8 @@ int main(int argc, char **argv) {
   RUN_TEST(test_rejects_out_of_range_address);
   RUN_TEST(test_rejects_zero_rolling_code_except_sensor);
   RUN_TEST(test_rejects_zero_key);
+  RUN_TEST(test_sensor_status_bits_are_valid);
+  RUN_TEST(test_rejects_sensor_frame_with_bits_above_the_status);
   RUN_TEST(test_rejects_bad_80bit_parity);
   RUN_TEST(test_encode80Byte7_wraps);
   RUN_TEST(test_copy_counts_repeats_and_marks_synonyms);

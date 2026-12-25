@@ -41,6 +41,21 @@ enum class rx_outcome_t : uint8_t {
 // caller allowed N tries passes maxAttempts = N.
 rx_outcome_t radioRxOutcome(uint8_t marcstate, uint8_t attempt, uint8_t maxAttempts);
 
+// Boots in a row the CC1101 setup may hang before the radio is left off.
+// Before each setup the firmware stores that it hasn't completed, so a boot
+// that hangs (and is reset by the watchdog) leaves that behind.  A single
+// hang used to keep the radio off for good until its settings were saved
+// again; it may be a one-off, so the setup is retried a few times first.
+#define RADIO_INIT_TRIES 3
+struct radio_init_step_t {
+  bool init = true;   // set the radio up on this boot
+  uint8_t hangs = 0;  // what to store as the hangs in a row
+};
+// What to do on this boot.  lastCompleted is what the previous boot stored
+// (true when its setup came back or the settings were just saved), hangs
+// the count it stored, maxTries RADIO_INIT_TRIES.
+radio_init_step_t radioInitStep(bool lastCompleted, uint8_t hangs, uint8_t maxTries);
+
 // Whether a job for the radio may be queued or sent.  A generic radio is
 // always allowed, as before; the integrated one only once it is ready.
 bool radioMayTransmit(bool integratedRadio, bool radioAvailable);

@@ -474,6 +474,10 @@ void ShadeBehaviour::onFrame(somfy_frame_t &frame, bool internal, uint32_t now) 
     case somfy_commands::Sensor:
       this->lastFrame.processed = true;
       if(this->settings.shadeType == shade_types::drycontact || this->settings.shadeType == shade_types::drycontact2) return;
+      // A sensor sends each status several times in a row.  Act on the
+      // second, so one corrupted frame that passed the checksum can't raise
+      // a wind alarm.  Our own sensor commands go through at once.
+      if(!internal && this->lastFrame.repeats < 1) return;
       {
         const uint8_t prevFlags = this->s.stateFlags;
         const bool wasSunny = prevFlags & static_cast<uint8_t>(somfy_flags_t::Sunny);

@@ -64,6 +64,30 @@ struct TxQueueLock {
   TxQueueLock() { if(txQueueMutex) xSemaphoreTake(txQueueMutex, portMAX_DELAY); }
   ~TxQueueLock() { if(txQueueMutex) xSemaphoreGive(txQueueMutex); }
 };
+// Raises the radio task above everything else on its core for one whole
+// transmission: the wake-up pulse, every frame and the silences between them.
+// The bits are timed with busy waits, and tasks that can run on the radio's
+// core (lwIP's tcpip thread at 18, among others) preempt the radio task at
+// TX_TASK_PRIORITY.  A preempted edge corrupts the frame, and a stretched
+// silence makes the motor take the repeats for separate short presses: a
+// venetian blind then only tilts a slat step instead of travelling.  Boosting
+// per frame is not enough, because the starved tasks then run in the
+// silences.  Only on dual-core chips, where WiFi and AsyncTCP keep the other
+// core: on a single core it would hold up WiFi for the whole transmission.
+#ifndef TX_BOOST_PRIORITY
+#define TX_BOOST_PRIORITY (configMAX_PRIORITIES - 1)
+#endif
+struct TxPriorityBoost {
+#if CONFIG_FREERTOS_UNICORE
+  TxPriorityBoost() {}
+#else
+  UBaseType_t prio;
+  TxPriorityBoost() : prio(uxTaskPriorityGet(NULL)) { vTaskPrioritySet(NULL, TX_BOOST_PRIORITY); }
+  ~TxPriorityBoost() { vTaskPrioritySet(NULL, this->prio); }
+#endif
+  TxPriorityBoost(const TxPriorityBoost&) = delete;
+  TxPriorityBoost& operator=(const TxPriorityBoost&) = delete;
+};
 // Whether this chip has the pin, can drive it when `output`, and it isn't one
 // the IDF reserved at start-up: the flash and PSRAM pins, which hang the chip
 // when the radio takes them over (#140).  esp_gpio_is_reserved() is in the
@@ -744,14 +768,20 @@ void transceiver_config_t::apply() {
         return;
       }
       if(!BoardProfile::prepareRadio(this->frequency)) return;
-      bool radioInit = true;
       pref.begin("CC1101");
-      radioInit = pref.getBool("radioInit", true);
-      // If the radio locks up then we can simply reboot and re-enable the radio.
-      pref.putBool("radioInit", false);
+      // radioInit is left false while the setup runs, so a boot that hangs in
+      // it shows on the next one.  It gets a few more tries before the radio
+      // stays off; saving the radio settings starts the count again.
+      const radio_init_step_t step = radioInitStep(pref.getBool("radioInit", true), pref.getUChar("initHangs", 0), RADIO_INIT_TRIES);
+      pref.putUChar("initHangs", step.hangs);
+      if(step.init) pref.putBool("radioInit", false);
       this->radioInit = false;
       pref.end();
-      if(!radioInit) return;
+      if(!step.init) {
+        ESP_LOGE(TAG, "The radio setup hung on the last %u boots, so the radio stays off: save the radio settings to try again", step.hangs);
+        return;
+      }
+      if(step.hangs > 0) ESP_LOGW(TAG, "The radio setup hung on the last boot, trying again (%u of %u)", step.hangs, RADIO_INIT_TRIES - 1);
       ESP_LOGD(TAG, "Applying radio settings - Setting Data Pins RX:%u TX:%u", this->RXPin, this->TXPin);
       // The pins the CC1101 drives: at power-up GDO0 puts out a clock, GDO2
       // CHIP_RDYn, and SO follows CHIP_RDYn while CSN is low.  Once it is
@@ -819,6 +849,7 @@ void transceiver_config_t::apply() {
       }
       pref.begin("CC1101");
       pref.putBool("radioInit", true);
+      pref.putUChar("initHangs", 0);
       pref.end();
       
     }
@@ -960,6 +991,7 @@ bool Transceiver::transmitJob(somfy_tx_job_t &job) {
   somfy_tx_t &tx = job.tx;
   bool complete = true;
   this->beginTransmit();
+  TxPriorityBoost boost;
   this->sendFrame(tx.payload, tx.hwsync, tx.bit_length);
   for(uint8_t i = 0; i < job.repeats; i++) {
     bool keep;

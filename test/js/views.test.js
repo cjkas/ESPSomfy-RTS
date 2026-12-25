@@ -2,7 +2,7 @@
 // shapes.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { ProtoViews } = require('../../data-src/js/views.js');
+const { ProtoViews, LinkFrames } = require('../../data-src/js/views.js');
 const { ProtoModel } = require('../../data-src/js/model.js');
 const { recordedSchema, deviceSections } = require('./helpers.js');
 
@@ -110,4 +110,32 @@ test('an op refusal for the error box, with a shade validation code', () => {
         { htmlError: 'badRequest', service: 'saveShade', desc: 'Pin in use', code: -10 });
     assert.deepEqual(ProtoViews.opError('reboot', { code: 'closed', desc: 'The connection closed' }),
         { htmlError: 'closed', service: 'reboot', desc: 'The connection closed' });
+});
+
+test('a remote is linked from its second valid frame', () => {
+    const link = new LinkFrames();
+    const frame = { address: 1234, valid: true };
+    assert.equal(link.offer(frame, 1000), null);
+    assert.equal(link.offer(frame, 1100), frame);
+});
+test('an invalid frame is never linked and keeps no candidate', () => {
+    const link = new LinkFrames();
+    assert.equal(link.offer({ address: 1234, valid: false }, 1000), null);
+    assert.equal(link.offer({ address: 1234, valid: false }, 1100), null);
+    assert.equal(link.offer({ address: 1234, valid: true }, 1200), null);
+});
+test('a different address starts over', () => {
+    // A corrupted frame that passed the checksum has another address.
+    const link = new LinkFrames();
+    assert.equal(link.offer({ address: 1234, valid: true }, 1000), null);
+    assert.equal(link.offer({ address: 9999, valid: true }, 1100), null);
+    const frame = { address: 9999, valid: true };
+    assert.equal(link.offer(frame, 1200), frame);
+});
+test('the second frame must come within the window', () => {
+    const link = new LinkFrames();
+    assert.equal(link.offer({ address: 1234, valid: true }, 1000), null);
+    assert.equal(link.offer({ address: 1234, valid: true }, 1000 + LinkFrames.LINK_WINDOW_MS + 1), null);
+    const frame = { address: 1234, valid: true };
+    assert.equal(link.offer(frame, 1000 + LinkFrames.LINK_WINDOW_MS + 100), frame);
 });

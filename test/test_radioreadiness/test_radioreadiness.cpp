@@ -262,6 +262,47 @@ static void test_no_choices_does_not_underflow() {
   TEST_ASSERT_EQUAL_UINT8(0, firstUsableRadioPins(nullptr, 0, c3PinUsable, problem));
 }
 
+static void test_a_completed_setup_is_tried_with_no_hangs() {
+  const radio_init_step_t step = radioInitStep(true, 2, RADIO_INIT_TRIES);
+  TEST_ASSERT_TRUE(step.init);
+  TEST_ASSERT_EQUAL_UINT8(0, step.hangs);
+}
+static void test_one_hang_is_retried() {
+  const radio_init_step_t step = radioInitStep(false, 0, RADIO_INIT_TRIES);
+  TEST_ASSERT_TRUE(step.init);
+  TEST_ASSERT_EQUAL_UINT8(1, step.hangs);
+}
+static void test_hangs_in_a_row_are_retried_until_the_tries_run_out() {
+  // Boot 1 hangs, boots 2 and 3 retry and hang too, boot 4 gives up.
+  radio_init_step_t step = radioInitStep(false, 0, RADIO_INIT_TRIES);
+  TEST_ASSERT_TRUE(step.init);
+  step = radioInitStep(false, step.hangs, RADIO_INIT_TRIES);
+  TEST_ASSERT_TRUE(step.init);
+  TEST_ASSERT_EQUAL_UINT8(2, step.hangs);
+  step = radioInitStep(false, step.hangs, RADIO_INIT_TRIES);
+  TEST_ASSERT_FALSE(step.init);
+  TEST_ASSERT_EQUAL_UINT8(3, step.hangs);
+}
+static void test_a_radio_given_up_stays_off_until_saved() {
+  // Nothing is tried, so the flag stays false and the count keeps it off.
+  radio_init_step_t step = radioInitStep(false, RADIO_INIT_TRIES, RADIO_INIT_TRIES);
+  TEST_ASSERT_FALSE(step.init);
+  step = radioInitStep(false, step.hangs, RADIO_INIT_TRIES);
+  TEST_ASSERT_FALSE(step.init);
+  // A save stores radioInit true and clears the count.
+  step = radioInitStep(true, 0, RADIO_INIT_TRIES);
+  TEST_ASSERT_TRUE(step.init);
+}
+static void test_the_hang_count_does_not_wrap() {
+  const radio_init_step_t step = radioInitStep(false, 255, RADIO_INIT_TRIES);
+  TEST_ASSERT_FALSE(step.init);
+  TEST_ASSERT_EQUAL_UINT8(255, step.hangs);
+}
+static void test_one_try_gives_up_on_the_first_hang() {
+  // The behaviour before the retries: a single hang keeps the radio off.
+  TEST_ASSERT_FALSE(radioInitStep(false, 0, 1).init);
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_frequency_word_converts_to_mhz);
@@ -299,5 +340,11 @@ int main(int, char **) {
   RUN_TEST(test_bad_saved_pins_take_the_defaults);
   RUN_TEST(test_the_last_choice_is_taken_when_none_is_usable);
   RUN_TEST(test_no_choices_does_not_underflow);
+  RUN_TEST(test_a_completed_setup_is_tried_with_no_hangs);
+  RUN_TEST(test_one_hang_is_retried);
+  RUN_TEST(test_hangs_in_a_row_are_retried_until_the_tries_run_out);
+  RUN_TEST(test_a_radio_given_up_stays_off_until_saved);
+  RUN_TEST(test_the_hang_count_does_not_wrap);
+  RUN_TEST(test_one_try_gives_up_on_the_first_hang);
   return UNITY_END();
 }

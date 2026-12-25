@@ -91,4 +91,24 @@ ProtoViews.SETTINGS = {
     radio: ['bitLength', 'proto', 'enabled', 'TXPin', 'RXPin', 'SCKPin', 'MOSIPin', 'MISOPin', 'CSNPin', 'frequency', 'rxBandwidth',
         'deviation', 'txPower', 'noiseDetection', 'radioInit', 'fixedPins']
 };
-if (typeof module !== 'undefined' && module.exports) module.exports = { ProtoViews };
+// Picks the frame a remote or repeater is linked from.  A frame the device
+// decoded as invalid has a random address, and with only a 4-bit checksum
+// about one corrupted frame in 16 still decodes as valid.  A remote always
+// repeats its frame, so its address has to come twice, from valid frames,
+// within LINK_WINDOW_MS.
+class LinkFrames {
+    constructor() { this.candidate = null; }
+    // The frame to link from, or null to keep waiting.  now is in ms.
+    offer(frame, now) {
+        if (!frame || frame.valid !== true) return null;
+        const c = this.candidate;
+        if (c && c.address === frame.address && now - c.time <= LinkFrames.LINK_WINDOW_MS) {
+            this.candidate = null;
+            return frame;
+        }
+        this.candidate = { address: frame.address, time: now };
+        return null;
+    }
+}
+LinkFrames.LINK_WINDOW_MS = 2000;
+if (typeof module !== 'undefined' && module.exports) module.exports = { ProtoViews, LinkFrames };

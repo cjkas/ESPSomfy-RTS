@@ -52,7 +52,6 @@ send_result_t SomfyRemote::sendCommandAfter(somfy_commands cmd, uint8_t repeat, 
   frame.encKey = 0xA0 | static_cast<uint8_t>(frame.rollingCode & 0x000F);
   frame.proto = this->proto;
   if(frame.bitLength == 0) frame.bitLength = radioBitLength;
-  if(frame.rollingCode == 0) ESP_LOGE(TAG, "Setting rcode to 0");
   // We have to set the processed to clear this if we are sending
   // another command.
   frame.processed = false;
@@ -69,6 +68,13 @@ send_result_t SomfyRemote::sendCommandAfter(somfy_commands cmd, uint8_t repeat, 
     this->triggerGPIOs(frame);
   }
   else {
+    if(frame.rollingCode == 0) {
+      // The stored rolling code couldn't be read: sending a guess would put
+      // the remote out of step with the motor.
+      ESP_LOGE(TAG, "CMD:%s ADDR:%d not sent, no rolling code",
+          translateSomfyCommand(frame.cmd).c_str(), frame.remoteAddress);
+      return result;
+    }
     ESP_LOGD(TAG, "CMD:%s ADDR:%d RCODE:%d REPEAT:%d",
         translateSomfyCommand(frame.cmd).c_str(),
         frame.remoteAddress, frame.rollingCode, repeat);
@@ -111,10 +117,12 @@ bool SomfyRemote::repeatFrame(uint8_t repeat) {
 // The next rolling code is consumed by commitRollingCode once the frame using
 // it has been queued.  After that lastRollingCode holds what NVS does.
 uint16_t SomfyRemote::peekNextRollingCode() {
-  return nextRollingCode(this->m_rollingCodeSynced, this->lastRollingCode, [this]() {
+  return nextRollingCode(this->m_rollingCodeSynced, this->lastRollingCode, [this]() -> int32_t {
     Preferences pref;
     if(!pref.begin("ShadeCodes")) {
+      // Reading 0 here would send code 1 and put the remote behind the motor.
       ESP_LOGE(TAG, "peekNextRollingCode() pref.begin(ShadeCodes) FAILED");
+      return -1;
     }
     uint16_t code = pref.getUShort(this->m_remotePrefId, 0);
     pref.end();
