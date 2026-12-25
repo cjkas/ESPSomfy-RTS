@@ -3,11 +3,10 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <AsyncUDP.h>
-#include "SsdpReply.h"
+#include "SsdpQueue.h"
 
 #define SSDP_UUID_SIZE              42
 #define SSDP_SCHEMA_URL_SIZE        64
-#define SSDP_DEVICE_TYPE_SIZE       64
 #define SSDP_SERIAL_NUMBER_SIZE     37
 #define SSDP_PRESENTATION_URL_SIZE  64
 #define SSDP_MODEL_NAME_SIZE        64
@@ -21,7 +20,6 @@
 #define SSDP_MULTICAST_TTL          2
 #define SSDP_HTTP_PORT              80
 #define SSDP_CHILD_DEVICES          0
-#define SSDP_QUEUE_SIZE             10
 
 //#define DEBUG_SSDP Serial
 //#define DEBUG_SSDP_PACKET Serial
@@ -94,24 +92,13 @@ class UPNPDeviceType {
     char *getUSN(response_types_t responseType);
     void setChipId(uint32_t chipId);
 };
-struct ssdp_response_t {
-  bool waiting;
-  IPAddress address;
-  uint16_t port;
-  UPNPDeviceType *dev;
-  bool sendUUID;
-  unsigned long sendTime;
-  char st[SSDP_DEVICE_TYPE_SIZE];
-  response_types_t responseType;
-};
 class SSDPClass {
   uint8_t m_cdeviceTypes = SSDP_CHILD_DEVICES + 1;
   protected:
-    ssdp_response_t sendQueue[SSDP_QUEUE_SIZE];
+    SsdpQueue _queue;
     // Filled from the async_udp task and drained from loop(), which can run
     // on the other core.
     portMUX_TYPE _queueMux = portMUX_INITIALIZER_UNLOCKED;
-    //ssdp_response_t sendQueue[SSDP_QUEUE_SIZE];
     //void _send(ssdp_method_t method, UPNPDeviceType *dev, bool useUUID);
     //void _sendAll(ssdp_method_t method, bool useUUID);
     void _startTimer();
@@ -135,7 +122,6 @@ class SSDPClass {
     void _processRequest(AsyncUDPPacket &p);
     void _parsePacket(ssdp_packet_t *pkt, AsyncUDPPacket &p);
     void _printPacket(ssdp_packet_t *pkt);
-    bool _startsWith(const char* pre, const char* str);
     void _addToSendQueue(IPAddress addr, uint16_t port, UPNPDeviceType *d, const char *st, response_types_t responseType, uint8_t sec);
    
   public:

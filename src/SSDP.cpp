@@ -162,14 +162,12 @@ void UPNPDeviceType::setChipId(uint32_t chipId) {
     (uint16_t)((chipId >> 8) & 0xff),
     (uint16_t)chipId & 0xff);    
 }
-SSDPClass::SSDPClass():sendQueue{false, INADDR_NONE, 0, nullptr, false, 0, "", response_types_t::root} {}
+SSDPClass::SSDPClass() {}
 SSDPClass::~SSDPClass() { end(); this->isStarted = false; }
 bool SSDPClass::begin() {
   if(this->_server.connected()) this->end();
   portENTER_CRITICAL(&this->_queueMux);
-  for(int i = 0; i < SSDP_QUEUE_SIZE; i++) {
-    this->sendQueue[i].waiting = false;
-  }
+  this->_queue.reset();
   portEXIT_CRITICAL(&this->_queueMux);
   //assert(NULL == _server);
   if(_server.connected()) {
@@ -236,7 +234,6 @@ UPNPDeviceType* SSDPClass::findDeviceByUUID(const char *uuid) {
   return nullptr;
 }
 
-bool SSDPClass::_startsWith(const char *sw, const char *str) { return strncmp(sw, str, strlen(sw)) == 0; }
 void SSDPClass::_parsePacket(ssdp_packet_t *pkt, AsyncUDPPacket &p) {
   //MSEARCH = "M-SEARCH * HTTP/1.1\nHost: 239.255.255.250:1900\nMan: \"ssdp:discover\"\nST: roku:ecp\n";   
   memset(pkt, 0x00, sizeof(ssdp_packet_t));
@@ -336,7 +333,7 @@ void SSDPClass::_parsePacket(ssdp_packet_t *pkt, AsyncUDPPacket &p) {
               strcpy(pkt->st, buffer);
               break;
             case MX:
-              pkt->mx = atoi(buffer);
+              pkt->mx = ssdpParseMx(buffer);
               break;
             case AGENT:
               strcpy(pkt->agent, buffer);
@@ -362,11 +359,7 @@ void SSDPClass::_parsePacket(ssdp_packet_t *pkt, AsyncUDPPacket &p) {
     if(pkt->method == SEARCH) {
       if(strcmp(pkt->man, "ssdp:discover") != 0) pkt->valid = false;
       if(strlen(pkt->st) == 0) pkt->valid = false;
-      else if(strcmp(pkt->st, "ssdp:all") != 0 && 
-        strcmp(pkt->st, "upnp:rootdevice") != 0 &&
-        !this->_startsWith("uuid:", pkt->st) &&
-        !this->_startsWith("urn:", pkt->st)) 
-        pkt->valid = false;
+      else if(ssdpSearchKind(pkt->st) == ssdp_search_t::none) pkt->valid = false;
       if(pkt->type == UNICAST) {
         if(strlen(pkt->host) == 0) pkt->valid = false;
       }
@@ -591,50 +584,20 @@ void SSDPClass::_sendByeBye(UPNPDeviceType *d, bool root) {
 void SSDPClass::_addToSendQueue(IPAddress addr, uint16_t port, UPNPDeviceType *d, const char *st, response_types_t responseType, uint8_t sec) {
   const uint32_t sendTime = millis() + (sec > 0 ? random(0, sec * 1000L) : 0);
   portENTER_CRITICAL(&this->_queueMux);
-  int8_t slot = -1;
-  for(uint8_t i = 0; i < SSDP_QUEUE_SIZE; i++) {
-    ssdp_response_t *q = &this->sendQueue[i];
-    if(!q->waiting) {
-      if(slot < 0) slot = i;
-    }
-    else if(q->address == addr && q->port == port && q->responseType == responseType &&
-        strncmp(q->st, st, sizeof(q->st) - 1) == 0) {
-      // A unicast retry can arrive while a multicast reply is waiting.
-      q->sendTime = ssdpEarlierDeadline(q->sendTime, sendTime);
-      slot = -2;
-      break;
-    }
-  }
-  if(slot >= 0) {
-    ssdp_response_t *q = &this->sendQueue[slot];
-    q->dev = d;
-    q->sendTime = sendTime;
-    q->address = addr;
-    q->port = port;
-    q->responseType = responseType;
-    strlcpy(q->st, st, sizeof(q->st));
-    q->waiting = true;
-  }
+  this->_queue.add(addr, port, d, st, responseType, sendTime);
   portEXIT_CRITICAL(&this->_queueMux);
-  #ifdef DEBUG_SSDP
-  if(slot == -1) DEBUG_SSDP.println("The SSDP response queue was full.  Dropping request");
-  #endif
 }
 void SSDPClass::_sendQueuedResponses() {
   ssdp_response_t r;
-  bool due = false;
+  const uint32_t now = millis();
   portENTER_CRITICAL(&this->_queueMux);
-  for(uint8_t i = 0; i < SSDP_QUEUE_SIZE; i++) {
-    ssdp_response_t *q = &this->sendQueue[i];
-    if(q->waiting && ssdpReplyDue(millis(), q->sendTime)) {
-      r = *q;
-      q->waiting = false;
-      due = true;
-      break;
-    }
-  }
+  const bool due = this->_queue.takeDue(now, r);
+  const uint16_t dropped = this->_queue.takeDropped();
   portEXIT_CRITICAL(&this->_queueMux);
-  if(due) this->_sendResponse(r.address, r.port, r.dev, r.st, r.responseType);
+  // Logged here rather than when it happens, to keep the formatting off the
+  // async_udp task's stack.
+  if(dropped > 0) ESP_LOGW(TAG, "The reply queue was full: dropped %u search replies", dropped);
+  if(due) this->_sendResponse(IPAddress(r.address), r.port, r.dev, r.st, r.responseType);
 }
 void SSDPClass::_printPacket(ssdp_packet_t *pkt) {
   ESP_LOGD(TAG, "Rec: %lu", pkt->recvd);

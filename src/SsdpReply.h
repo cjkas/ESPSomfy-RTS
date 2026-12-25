@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // How the device answers an M-SEARCH, worked out apart from the sockets so
@@ -27,6 +28,15 @@ inline ssdp_search_t ssdpSearchKind(const char *st) {
   if(strncmp(st, "uuid:", 5) == 0) return ssdp_search_t::uuid;
   if(strncmp(st, "urn:", 4) == 0) return ssdp_search_t::urn;
   return ssdp_search_t::none;
+}
+
+// The MX header, held to what a uint8_t can carry: assigned as it is, 256
+// would wrap to 0 and the search be refused.  0 for one that isn't a
+// positive number.
+inline uint8_t ssdpParseMx(const char *value) {
+  const long mx = strtol(value, nullptr, 10);
+  if(mx <= 0) return 0;
+  return mx > UINT8_MAX ? UINT8_MAX : static_cast<uint8_t>(mx);
 }
 
 // The seconds a reply may be spread over: a unicast search is answered on

@@ -23,6 +23,26 @@ static void test_other_targets_get_no_reply() {
 }
 
 /*********************************************************************
+ * ssdpParseMx
+ ********************************************************************/
+static void test_mx_is_read_as_seconds() {
+  TEST_ASSERT_EQUAL_UINT8(3, ssdpParseMx("3"));
+  TEST_ASSERT_EQUAL_UINT8(255, ssdpParseMx("255"));
+}
+static void test_a_huge_mx_does_not_wrap() {
+  TEST_ASSERT_EQUAL_UINT8(255, ssdpParseMx("256"));
+  TEST_ASSERT_EQUAL_UINT8(255, ssdpParseMx("257"));
+  TEST_ASSERT_EQUAL_UINT8(255, ssdpParseMx("99999999999999999999"));
+  TEST_ASSERT_EQUAL_UINT8(5, ssdpReplyWait(true, ssdpParseMx("257")));
+}
+static void test_an_mx_that_is_not_positive_is_0() {
+  TEST_ASSERT_EQUAL_UINT8(0, ssdpParseMx("0"));
+  TEST_ASSERT_EQUAL_UINT8(0, ssdpParseMx("-1"));
+  TEST_ASSERT_EQUAL_UINT8(0, ssdpParseMx(""));
+  TEST_ASSERT_EQUAL_UINT8(0, ssdpParseMx("soon"));
+}
+
+/*********************************************************************
  * ssdpReplyWait
  ********************************************************************/
 static void test_a_unicast_search_is_answered_at_once() {
@@ -103,6 +123,9 @@ int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_search_kinds);
   RUN_TEST(test_other_targets_get_no_reply);
+  RUN_TEST(test_mx_is_read_as_seconds);
+  RUN_TEST(test_a_huge_mx_does_not_wrap);
+  RUN_TEST(test_an_mx_that_is_not_positive_is_0);
   RUN_TEST(test_a_unicast_search_is_answered_at_once);
   RUN_TEST(test_a_multicast_search_waits_within_its_mx);
   RUN_TEST(test_a_large_mx_is_capped_at_5_seconds);
