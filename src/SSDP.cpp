@@ -162,13 +162,13 @@ void UPNPDeviceType::setChipId(uint32_t chipId) {
     (uint16_t)((chipId >> 8) & 0xff),
     (uint16_t)chipId & 0xff);    
 }
-SSDPClass::SSDPClass():sendQueue{false, INADDR_NONE, 0, nullptr, false, 0, "", response_types_t::root} {}
+SSDPClass::SSDPClass() {}
 SSDPClass::~SSDPClass() { end(); this->isStarted = false; }
-bool SSDPClass::begin() { 
-  for(int i = 0; i < SSDP_QUEUE_SIZE; i++) {
-    this->sendQueue[i].waiting = false;
-  }
+bool SSDPClass::begin() {
   if(this->_server.connected()) this->end();
+  portENTER_CRITICAL(&this->_queueMux);
+  this->_queue.reset();
+  portEXIT_CRITICAL(&this->_queueMux);
   //assert(NULL == _server);
   if(_server.connected()) {
     #ifdef DEBUG_SSDP
@@ -221,20 +221,19 @@ void SSDPClass::end() {
   }
 }
 UPNPDeviceType* SSDPClass::getDeviceType(uint8_t ndx) { if(ndx < this->m_cdeviceTypes) return &this->deviceTypes[ndx];  return nullptr; }
-UPNPDeviceType* SSDPClass::findDeviceByType(char *devType) { 
+UPNPDeviceType* SSDPClass::findDeviceByType(const char *devType) {
   for(uint8_t i = 0; i < this->m_cdeviceTypes; i++) {
     if (strcasecmp(devType, this->deviceTypes[i].deviceType) == 0) return &this->deviceTypes[i];
   }
   return nullptr;
 }
-UPNPDeviceType* SSDPClass::findDeviceByUUID(char *uuid) {
+UPNPDeviceType* SSDPClass::findDeviceByUUID(const char *uuid) {
   for(uint8_t i = 0; i < this->m_cdeviceTypes; i++) {
     if (strcasecmp(uuid, this->deviceTypes[i].uuid) == 0) return &this->deviceTypes[i];
   }
   return nullptr;
 }
 
-bool SSDPClass::_startsWith(const char *sw, const char *str) { return strncmp(sw, str, strlen(sw)) == 0; }
 void SSDPClass::_parsePacket(ssdp_packet_t *pkt, AsyncUDPPacket &p) {
   //MSEARCH = "M-SEARCH * HTTP/1.1\nHost: 239.255.255.250:1900\nMan: \"ssdp:discover\"\nST: roku:ecp\n";   
   memset(pkt, 0x00, sizeof(ssdp_packet_t));
@@ -267,7 +266,7 @@ void SSDPClass::_parsePacket(ssdp_packet_t *pkt, AsyncUDPPacket &p) {
         break;
       }
       else {
-        if(pos < SSDP_BUFFER_SIZE) {
+        if(pos < SSDP_BUFFER_SIZE - 1) {
           buffer[pos++] = c;
           buffer[pos] = '\0';
         }
@@ -334,7 +333,7 @@ void SSDPClass::_parsePacket(ssdp_packet_t *pkt, AsyncUDPPacket &p) {
               strcpy(pkt->st, buffer);
               break;
             case MX:
-              pkt->mx = atoi(buffer);
+              pkt->mx = ssdpParseMx(buffer);
               break;
             case AGENT:
               strcpy(pkt->agent, buffer);
@@ -360,11 +359,7 @@ void SSDPClass::_parsePacket(ssdp_packet_t *pkt, AsyncUDPPacket &p) {
     if(pkt->method == SEARCH) {
       if(strcmp(pkt->man, "ssdp:discover") != 0) pkt->valid = false;
       if(strlen(pkt->st) == 0) pkt->valid = false;
-      else if(strcmp(pkt->st, "ssdp:all") != 0 && 
-        strcmp(pkt->st, "upnp:rootdevice") != 0 &&
-        !this->_startsWith("uuid:", pkt->st) &&
-        !this->_startsWith("urn:", pkt->st)) 
-        pkt->valid = false;
+      else if(ssdpSearchKind(pkt->st) == ssdp_search_t::none) pkt->valid = false;
       if(pkt->type == UNICAST) {
         if(strlen(pkt->host) == 0) pkt->valid = false;
       }
@@ -390,6 +385,8 @@ IPAddress SSDPClass::localIP()
 }    
 void SSDPClass::_sendResponse(IPAddress addr, uint16_t port, UPNPDeviceType *d, const char *st, response_types_t responseType) {
   char buffer[1460];
+  char stBuff[SSDP_UUID_SIZE + 5];
+  st = ssdpReplySt(st, responseType, d->uuid, d->deviceType, stBuff, sizeof(stBuff));
   IPAddress ip = this->localIP();
   char *pbuff = (char *)malloc(strlen_P(_ssdp_response_template)+1);
   if(!pbuff) {
@@ -585,67 +582,22 @@ void SSDPClass::_sendByeBye(UPNPDeviceType *d, bool root) {
    this->_sendNotify(buffer);
 }
 void SSDPClass::_addToSendQueue(IPAddress addr, uint16_t port, UPNPDeviceType *d, const char *st, response_types_t responseType, uint8_t sec) {
-  /*
-  typedef struct ssdp_response_t {
-    IPAddress address;
-    uint16_t port;
-    UPNPDeviceType *dev;
-    bool sendUUID;
-    unsigned long sendTime;
-    char st[SSDP_DEVICE_TYPE_SIZE];
-  };
-  */
-  for(uint8_t i = 0; i < SSDP_QUEUE_SIZE; i++) {
-    if(this->sendQueue[i].waiting) {
-      // Check to see if this is a reply to the same place.
-      ssdp_response_t *q = &this->sendQueue[i];
-      if(q->address == addr && q->port == port && q->responseType == responseType) {
-        #ifdef DEBUG_SSDP
-        DEBUG_SSDP.printf("There is already a response to this query in slot %u\n", i);
-        #endif
-        return;
-      }
-    }
-  }
-  // Find an empty queue slot and fill it.
-  for(uint8_t i = 0; i < SSDP_QUEUE_SIZE; i++) {
-    if(!this->sendQueue[i].waiting) {
-        #ifdef DEBUG_SSDP
-        DEBUG_SSDP.printf("Queueing SSDP response in slot %u\n", i);
-        DEBUG_SSDP.println("*********************************");
-        #endif
-        ssdp_response_t *q = &this->sendQueue[i];
-        q->dev = d;
-        q->sendTime = millis() + (random(0, sec - 1) * 1000L);
-        q->address = addr;
-        q->port = port;
-        q->responseType = responseType;
-        strlcpy(q->st, st, sizeof(ssdp_response_t::st)-1);
-        q->waiting = true;
-        return;
-    }
-  }
-  // If we made it here then there were was not space available on the queue.
-  #ifdef DEBUG_SSDP
-  DEBUG_SSDP.println("The SSDP response queue was full.  Dropping request");
-  #endif
+  const uint32_t sendTime = millis() + (sec > 0 ? random(0, sec * 1000L) : 0);
+  portENTER_CRITICAL(&this->_queueMux);
+  this->_queue.add(addr, port, d, st, responseType, sendTime);
+  portEXIT_CRITICAL(&this->_queueMux);
 }
 void SSDPClass::_sendQueuedResponses() {
-  for(uint8_t i = 0; i < SSDP_QUEUE_SIZE; i++) {
-    if(this->sendQueue[i].waiting) {
-      ssdp_response_t *q = &this->sendQueue[i];
-      if(q->sendTime < millis()) {
-          // Send the response and delete the pointer.
-          #ifdef DEBUG_SSDP
-            DEBUG_SSDP.print("Sending SSDP queued response ");
-            DEBUG_SSDP.println(i);
-          #endif
-          this->_sendResponse(q->address, q->port, q->dev, q->st, q->responseType);
-          q->waiting = false;
-          return;
-      }
-    }
-  }
+  ssdp_response_t r;
+  const uint32_t now = millis();
+  portENTER_CRITICAL(&this->_queueMux);
+  const bool due = this->_queue.takeDue(now, r);
+  const uint16_t dropped = this->_queue.takeDropped();
+  portEXIT_CRITICAL(&this->_queueMux);
+  // Logged here rather than when it happens, to keep the formatting off the
+  // async_udp task's stack.
+  if(dropped > 0) ESP_LOGW(TAG, "The reply queue was full: dropped %u search replies", dropped);
+  if(due) this->_sendResponse(IPAddress(r.address), r.port, r.dev, r.st, r.responseType);
 }
 void SSDPClass::_printPacket(ssdp_packet_t *pkt) {
   ESP_LOGD(TAG, "Rec: %lu", pkt->recvd);
@@ -676,51 +628,38 @@ void SSDPClass::_processRequest(AsyncUDPPacket &p) {
   ssdp_packet_t pkt;
   this->_parsePacket(&pkt, p);
   if(pkt.valid && pkt.method == SEARCH) {
-    // Check to see if we have anything to respond to from this packet.
-    if(strcmp("ssdp:all", pkt.st) == 0) {
-      #ifdef DEBUG_SSDP
-      DEBUG_SSDP.println("---------------   ALL   ---------------------");
-      this->_printPacket(&pkt);
-      #endif
-      for(uint8_t i = 0; i < this->m_cdeviceTypes; i++) {
-        UPNPDeviceType *dev = &this->deviceTypes[i];
-        if(strlen(this->deviceTypes[i].deviceType) > 0) {
-          this->_addToSendQueue(p.remoteIP(), p.remotePort(), dev, pkt.st, response_types_t::root, pkt.mx);
-          this->_addToSendQueue(p.remoteIP(), p.remotePort(), dev, pkt.st, response_types_t::uuid, pkt.mx);
-          this->_addToSendQueue(p.remoteIP(), p.remotePort(), dev, pkt.st, response_types_t::deviceType, pkt.mx);
+    // Only queued here: see SsdpReply.h.
+    IPAddress addr = p.remoteIP();
+    uint16_t port = p.remotePort();
+    const uint8_t wait = ssdpReplyWait(pkt.type == MULTICAST, pkt.mx);
+    #ifdef DEBUG_SSDP
+    this->_printPacket(&pkt);
+    #endif
+    switch(ssdpSearchKind(pkt.st)) {
+      case ssdp_search_t::all:
+        for(uint8_t i = 0; i < this->m_cdeviceTypes; i++) {
+          UPNPDeviceType *dev = &this->deviceTypes[i];
+          if(strlen(dev->deviceType) > 0) {
+            this->_addToSendQueue(addr, port, dev, pkt.st, response_types_t::root, wait);
+            this->_addToSendQueue(addr, port, dev, pkt.st, response_types_t::uuid, wait);
+            this->_addToSendQueue(addr, port, dev, pkt.st, response_types_t::deviceType, wait);
+          }
         }
+        break;
+      case ssdp_search_t::root:
+        this->_addToSendQueue(addr, port, &this->deviceTypes[0], pkt.st, response_types_t::root, wait);
+        break;
+      case ssdp_search_t::uuid: {
+        UPNPDeviceType *dev = this->findDeviceByUUID(ssdpSearchUuid(pkt.st));
+        if(dev) this->_addToSendQueue(addr, port, dev, pkt.st, response_types_t::uuid, wait);
+        break;
       }
-    }
-    else if(strcmp("upnp:rootdevice", pkt.st) == 0) {
-      UPNPDeviceType *dev = &this->deviceTypes[0];
-      #ifdef DEBUG_SSDP
-      DEBUG_SSDP.println("---------------   ROOT   ---------------------");
-      this->_printPacket(&pkt);
-      #endif
-      if(pkt.type == MULTICAST) 
-        this->_addToSendQueue(IPAddress(SSDP_MULTICAST_ADDR), SSDP_PORT, dev, pkt.st, response_types_t::root, pkt.mx);
-      else 
-        this->_sendResponse(p.remoteIP(), p.remotePort(), dev, pkt.st, response_types_t::root);
-    }
-    else {
-      UPNPDeviceType *dev = nullptr;
-      bool useUUID = false;
-      if(this->_startsWith("uuid:", pkt.st)) {
-        dev = this->findDeviceByUUID(pkt.st);
-        useUUID = true;
+      case ssdp_search_t::urn: {
+        UPNPDeviceType *dev = this->findDeviceByType(pkt.st);
+        if(dev) this->_addToSendQueue(addr, port, dev, pkt.st, response_types_t::deviceType, wait);
+        break;
       }
-      else if(this->_startsWith("urn:", pkt.st)) { dev = this->findDeviceByType(pkt.st); }
-      if(dev) {
-        #ifdef DEBUG_SSDP
-        this->_printPacket(&pkt);
-        DEBUG_SSDP.println("--------------   ACCEPT   --------------------");
-        #endif
-        if(pkt.type == MULTICAST)
-          this->_addToSendQueue(IPAddress(SSDP_MULTICAST_ADDR), SSDP_PORT, dev, pkt.st, useUUID ? response_types_t::uuid : response_types_t::root, pkt.mx);
-        else {
-          this->_sendResponse(p.remoteIP(), p.remotePort(), dev, pkt.st, useUUID ? response_types_t::uuid : response_types_t::root);
-        }
-      }
+      default: break;
     }
   }
 }
