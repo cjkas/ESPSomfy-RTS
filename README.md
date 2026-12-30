@@ -124,6 +124,9 @@ the layout. Do not substitute a generic S3 image for this profile.
 
 Bugs and ideas go to the [issues](https://github.com/cjkas/ESPSomfy-RTS/issues); security problems go through [SECURITY.md](SECURITY.md).
 
+## Support this project
+If this version of ESPSomfy RTS is useful to you, you can [buy me a coffee on Ko-fi](https://ko-fi.com/cjkas). It supports the maintenance of this repo, not the original project by rstrouse.
+
 ## Credits
 * [rstrouse](https://github.com/rstrouse) wrote ESPSomfy RTS, its web UI, the Home Assistant integration and most of the wiki. This repo builds on that work.
 * The Somfy RTS protocol timing comes from [pushstack](https://pushstack.wordpress.com/somfy-rts-protocol/).
