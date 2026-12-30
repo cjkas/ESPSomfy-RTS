@@ -93,7 +93,11 @@ class ShadeBehaviour {
     bool moveToTarget(float pos, float tilt, uint32_t now);
     bool moveToTiltTarget(float target, uint32_t now);
     bool setMyPosition(int8_t pos, int8_t tilt, uint32_t now);
-    bool moveToMyPosition(uint32_t now);
+    // Sends nothing, and still returns true, when there is no favorite or the
+    // shade is at it.  repeat is for the My: a simulated favorite moves with
+    // the shade's own repeats.
+    bool moveToMyPosition(uint32_t now) { return this->moveToMyPosition(this->remote.repeats, now); }
+    bool moveToMyPosition(uint8_t repeat, uint32_t now);
 
     // Puts the shade at pos and tilt (-1 leaves one alone) without moving it.
     void setPosition(float pos, float tilt);

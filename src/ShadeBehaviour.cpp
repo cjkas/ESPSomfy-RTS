@@ -1022,27 +1022,27 @@ bool ShadeBehaviour::storeMyPosition(float pos, float tiltPos, uint32_t now) {
   this->emitState();
   return sent;
 }
-bool ShadeBehaviour::moveToMyPosition(uint32_t now) {
+bool ShadeBehaviour::moveToMyPosition(uint8_t repeat, uint32_t now) {
   if(!this->isIdle()) return true;
   ESP_LOGI(TAG, "Moving to My Position");
   if(this->settings.tiltType == tilt_types::tiltonly) {
     this->p_currentPos(100.0f);
     this->p_myPos(-1.0f);
   }
-  if(this->s.currentPos == this->s.myPos) {
-    if(this->settings.tiltType != tilt_types::none) {
-      if(this->s.currentTiltPos == this->s.myTiltPos) return true; // Nothing to see here since we are already here.
-    }
-    else
-      return true;
+  if(this->s.currentPos == this->s.myPos && (this->settings.tiltType == tilt_types::none || this->s.currentTiltPos == this->s.myTiltPos)) {
+    ESP_LOGW(TAG, "[Shade %u] My not sent, already at the favorite", this->shadeId);
+    return true;
   }
-  if(this->s.myPos == -1 && (this->settings.tiltType == tilt_types::none || this->s.myTiltPos == -1)) return true;
+  if(this->s.myPos == -1 && (this->settings.tiltType == tilt_types::none || this->s.myTiltPos == -1)) {
+    ESP_LOGW(TAG, "[Shade %u] My not sent, no favorite is set", this->shadeId);
+    return true;
+  }
   this->settingPos = false;
   if(this->settings.simMy) {
     ESP_LOGI(TAG, "Moving to simulated favorite");
     if(!this->moveToTarget(this->s.myPos, this->s.myTiltPos, now)) return false;
   }
-  else if(!this->transmit(somfy_commands::My, this->remote.repeats, 0, 0, false, now).sent) return false;
+  else if(!this->transmit(somfy_commands::My, repeat, 0, 0, false, now).sent) return false;
   if(this->settings.tiltType != tilt_types::tiltonly && this->s.myPos >= 0.0f && this->s.myPos <= 100.0f) this->p_target(this->s.myPos);
   if(this->s.myTiltPos >= 0.0f && this->s.myTiltPos <= 100.0f) this->p_tiltTarget(this->s.myTiltPos);
   return true;
@@ -1104,11 +1104,11 @@ bool ShadeBehaviour::sendCommand(somfy_commands cmd, uint8_t repeat, uint8_t ste
       if(!this->transmit(cmd, repeat, 0, 0, false, now).sent) return false;
     }
     else if(this->settings.shadeType == shade_types::drycontact2){
-        ESP_LOGD(TAG, "Send command start 1");
+      ESP_LOGW(TAG, "[Shade %u] My not sent, a 2-button dry contact has no My", this->shadeId);
       return true;
     }
     else if(this->isIdle()) {
-      bool sent = this->moveToMyPosition(now);
+      bool sent = this->moveToMyPosition(repeat, now);
         ESP_LOGD(TAG, "Send command end 2");
       return sent;
     }

@@ -601,6 +601,44 @@ static void test_sim_my_favorite_moves_to_it() {
   ASSERT_CMD(somfy_commands::Down, r.lastSent().cmd);
   ASSERT_POS(60, r.st().target);
 }
+static void test_my_command_to_the_favorite_uses_its_repeat() {
+  Rig r;
+  r.remote.repeats = 1;
+  r.b.restore(0, 0, 60, -1);
+  TEST_ASSERT_TRUE(r.b.sendCommand(somfy_commands::My, 7, 0, r.now));
+  TEST_ASSERT_EQUAL(1, r.link.sent.size());
+  ASSERT_CMD(somfy_commands::My, r.lastSent().cmd);
+  TEST_ASSERT_EQUAL_UINT8(7, r.lastSent().repeat);
+  ASSERT_POS(60, r.st().target);
+}
+static void test_move_to_the_favorite_uses_the_shades_repeats() {
+  Rig r;
+  r.remote.repeats = 3;
+  r.b.restore(0, 0, 60, -1);
+  TEST_ASSERT_TRUE(r.b.moveToMyPosition(r.now));
+  TEST_ASSERT_EQUAL_UINT8(3, r.lastSent().repeat);
+}
+// The motor would take the My for a favorite the shade doesn't know about.
+static void test_my_command_without_a_favorite_sends_nothing() {
+  Rig r;
+  TEST_ASSERT_TRUE(r.b.sendCommand(somfy_commands::My, 1, 0, r.now));
+  TEST_ASSERT_EQUAL(0, r.link.sent.size());
+}
+static void test_my_command_at_the_favorite_sends_nothing() {
+  Rig r;
+  r.b.restore(60, 0, 60, -1);
+  TEST_ASSERT_TRUE(r.b.sendCommand(somfy_commands::My, 1, 0, r.now));
+  TEST_ASSERT_EQUAL(0, r.link.sent.size());
+}
+// At the lift favorite but not the tilt one: the My is still sent.
+static void test_my_command_with_only_the_tilt_off_is_sent() {
+  Rig r;
+  r.settings.tiltType = tilt_types::integrated;
+  r.b.restore(60, 0, 60, 30);
+  TEST_ASSERT_TRUE(r.b.sendCommand(somfy_commands::My, 2, 0, r.now));
+  TEST_ASSERT_EQUAL(1, r.link.sent.size());
+  TEST_ASSERT_EQUAL_UINT8(2, r.lastSent().repeat);
+}
 
 /*********************************************************************
  * Dry contacts and one-button devices
@@ -678,6 +716,11 @@ int main(int argc, char **argv) {
   RUN_TEST(test_set_favorite_dropped_keeps_the_old_one);
   RUN_TEST(test_set_favorite_elsewhere_moves_there_first);
   RUN_TEST(test_sim_my_favorite_moves_to_it);
+  RUN_TEST(test_my_command_to_the_favorite_uses_its_repeat);
+  RUN_TEST(test_move_to_the_favorite_uses_the_shades_repeats);
+  RUN_TEST(test_my_command_without_a_favorite_sends_nothing);
+  RUN_TEST(test_my_command_at_the_favorite_sends_nothing);
+  RUN_TEST(test_my_command_with_only_the_tilt_off_is_sent);
   RUN_TEST(test_garage_my_toggles_open_and_shut);
   RUN_TEST(test_travel_across_the_millis_wrap);
   RUN_TEST(test_restore_set_position_and_clear_tilt);
