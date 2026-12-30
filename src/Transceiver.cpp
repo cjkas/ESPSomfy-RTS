@@ -66,14 +66,18 @@ struct TxQueueLock {
 };
 // Raises the radio task above everything else on its core for one whole
 // transmission: the wake-up pulse, every frame and the silences between them.
-// The bits are timed with busy waits, and tasks that can run on the radio's
-// core (lwIP's tcpip thread at 18, among others) preempt the radio task at
-// TX_TASK_PRIORITY.  A preempted edge corrupts the frame, and a stretched
-// silence makes the motor take the repeats for separate short presses: a
-// venetian blind then only tilts a slat step instead of travelling.  Boosting
-// per frame is not enough, because the starved tasks then run in the
-// silences.  Only on dual-core chips, where WiFi and AsyncTCP keep the other
-// core: on a single core it would hold up WiFi for the whole transmission.
+// The bits are timed with busy waits, so a task that preempts the radio task
+// mid-frame corrupts the frame, and a stretched silence makes the motor take
+// the repeats for separate short presses: a venetian blind then only tilts a
+// slat step instead of travelling.  Boosting per frame is not enough, because
+// a starved task then runs in the silences.
+// In the 4.x builds lwIP's tcpip thread and async_tcp run on core 0, so they
+// don't reach the radio task here.  What can still preempt it on its core is
+// arduino_events (ESP_TASKD_EVENT_PRIO - 1, network events) and the IPC task.
+// The fix was found on 3.0.14, where the frames were sent from loop(); there
+// is no measurement on 4.x showing it is needed, it is a guard against those.
+// Only on dual-core chips: on a single core it would hold up WiFi for the
+// whole transmission.
 #ifndef TX_BOOST_PRIORITY
 #define TX_BOOST_PRIORITY (configMAX_PRIORITIES - 1)
 #endif
@@ -81,9 +85,10 @@ struct TxPriorityBoost {
 #if CONFIG_FREERTOS_UNICORE
   TxPriorityBoost() {}
 #else
-  UBaseType_t prio;
-  TxPriorityBoost() : prio(uxTaskPriorityGet(NULL)) { vTaskPrioritySet(NULL, TX_BOOST_PRIORITY); }
-  ~TxPriorityBoost() { vTaskPrioritySet(NULL, this->prio); }
+  TxPriorityBoost() { vTaskPrioritySet(NULL, TX_BOOST_PRIORITY); }
+  // Back to the task's own priority, not what uxTaskPriorityGet() said: that
+  // can be one inherited through a mutex, and restoring it would keep it.
+  ~TxPriorityBoost() { vTaskPrioritySet(NULL, TX_TASK_PRIORITY); }
 #endif
   TxPriorityBoost(const TxPriorityBoost&) = delete;
   TxPriorityBoost& operator=(const TxPriorityBoost&) = delete;
