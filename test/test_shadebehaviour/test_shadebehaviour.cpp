@@ -417,6 +417,19 @@ static void test_a_single_sensor_frame_changes_nothing() {
   r.run(2100);
   ASSERT_POS(80, r.st().target);
 }
+static void test_a_single_sensor_frame_keeps_a_move_to_a_position() {
+  // A frame the shade ignores mustn't cancel the stop at the target either,
+  // or the motor runs on while the UI shows the target.
+  Rig r;
+  r.b.moveToTarget(40, -1, r.now);
+  r.onAir();
+  r.run(2000);
+  r.sensorFrame(false, false, 1);
+  r.run(2100);
+  ASSERT_POS(40, r.st().currentPos);
+  TEST_ASSERT_EQUAL(2, r.link.sent.size());
+  ASSERT_CMD(somfy_commands::My, r.lastSent().cmd);
+}
 static void test_every_repeat_from_the_second_applies_the_status() {
   Rig r;
   r.sensorFrame(false, true, 4);
@@ -687,6 +700,7 @@ int main(int argc, char **argv) {
   RUN_TEST(test_wind_blocks_a_remote_down);
   RUN_TEST(test_wind_retracts_the_shade);
   RUN_TEST(test_a_single_sensor_frame_changes_nothing);
+  RUN_TEST(test_a_single_sensor_frame_keeps_a_move_to_a_position);
   RUN_TEST(test_every_repeat_from_the_second_applies_the_status);
   RUN_TEST(test_sun_flag_frame_turns_it_on_and_saves);
   RUN_TEST(test_integrated_tilt_turns_the_slats_first);

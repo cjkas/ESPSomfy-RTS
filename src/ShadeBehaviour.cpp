@@ -461,23 +461,27 @@ void ShadeBehaviour::onFrame(somfy_frame_t &frame, bool internal, uint32_t now) 
   if(this->shadeId == 255) return; 
   const uint32_t curTime = now;
   this->lastFrame.copy(frame);
+  somfy_commands cmd = this->transformCommand(frame.cmd);
+  // A sensor sends each status several times in a row.  Act on the second,
+  // so one corrupted frame that passed the checksum can't raise a wind alarm.
+  // A frame skipped here leaves everything else alone too: it must not
+  // cancel a move to a position.  Our own sensor commands go through at once.
+  if(cmd == somfy_commands::Sensor && !internal && this->lastFrame.repeats < 1) {
+    this->lastFrame.processed = true;
+    return;
+  }
   int8_t dir = 0;
   this->moveStart = this->tiltStart = curTime;
   this->startPos = this->s.currentPos;
   this->startTiltPos = this->s.currentTiltPos;
   // If the command is coming from a remote then we are aborting all these positioning operations.
   if(!internal) this->settingMyPos = this->settingPos = this->settingTiltPos = false;
-  somfy_commands cmd = this->transformCommand(frame.cmd);
   // At this point we are not processing the combo buttons
   // will need to see what the shade does when you press both.
   switch(cmd) {
     case somfy_commands::Sensor:
       this->lastFrame.processed = true;
       if(this->settings.shadeType == shade_types::drycontact || this->settings.shadeType == shade_types::drycontact2) return;
-      // A sensor sends each status several times in a row.  Act on the
-      // second, so one corrupted frame that passed the checksum can't raise
-      // a wind alarm.  Our own sensor commands go through at once.
-      if(!internal && this->lastFrame.repeats < 1) return;
       {
         const uint8_t prevFlags = this->s.stateFlags;
         const bool wasSunny = prevFlags & static_cast<uint8_t>(somfy_flags_t::Sunny);
