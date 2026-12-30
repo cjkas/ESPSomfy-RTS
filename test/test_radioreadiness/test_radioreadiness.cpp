@@ -289,14 +289,17 @@ static void test_a_radio_given_up_stays_off_until_saved() {
   TEST_ASSERT_FALSE(step.init);
   step = radioInitStep(false, step.hangs, RADIO_INIT_TRIES);
   TEST_ASSERT_FALSE(step.init);
+  // Those boots tried nothing, so they don't add to the hangs.
+  TEST_ASSERT_EQUAL_UINT8(RADIO_INIT_TRIES, step.hangs);
   // A save stores radioInit true and clears the count.
   step = radioInitStep(true, 0, RADIO_INIT_TRIES);
   TEST_ASSERT_TRUE(step.init);
 }
-static void test_the_hang_count_does_not_wrap() {
+static void test_the_hang_count_stops_at_the_tries() {
+  // Also a count stored by a build that let it grow.
   const radio_init_step_t step = radioInitStep(false, 255, RADIO_INIT_TRIES);
   TEST_ASSERT_FALSE(step.init);
-  TEST_ASSERT_EQUAL_UINT8(255, step.hangs);
+  TEST_ASSERT_EQUAL_UINT8(RADIO_INIT_TRIES, step.hangs);
 }
 static void test_one_try_gives_up_on_the_first_hang() {
   // The behaviour before the retries: a single hang keeps the radio off.
@@ -344,7 +347,7 @@ int main(int, char **) {
   RUN_TEST(test_one_hang_is_retried);
   RUN_TEST(test_hangs_in_a_row_are_retried_until_the_tries_run_out);
   RUN_TEST(test_a_radio_given_up_stays_off_until_saved);
-  RUN_TEST(test_the_hang_count_does_not_wrap);
+  RUN_TEST(test_the_hang_count_stops_at_the_tries);
   RUN_TEST(test_one_try_gives_up_on_the_first_hang);
   return UNITY_END();
 }

@@ -19,7 +19,9 @@ rx_outcome_t radioRxOutcome(uint8_t marcstate, uint8_t attempt, uint8_t maxAttem
 radio_init_step_t radioInitStep(bool lastCompleted, uint8_t hangs, uint8_t maxTries) {
   radio_init_step_t step;
   if(lastCompleted) return step;
-  step.hangs = hangs < 255 ? (uint8_t)(hangs + 1) : hangs;
+  // Once the radio is given up no setup is tried, so a later boot can't
+  // have hung in it: the count stops at maxTries.
+  step.hangs = hangs < maxTries ? (uint8_t)(hangs + 1) : maxTries;
   step.init = step.hangs < maxTries;
   return step;
 }
