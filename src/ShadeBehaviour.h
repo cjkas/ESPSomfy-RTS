@@ -93,9 +93,9 @@ class ShadeBehaviour {
     bool moveToTarget(float pos, float tilt, uint32_t now);
     bool moveToTiltTarget(float target, uint32_t now);
     bool setMyPosition(int8_t pos, int8_t tilt, uint32_t now);
-    // Sends nothing, and still returns true, when there is no favorite or the
-    // shade is at it.  repeat is for the My: a simulated favorite moves with
-    // the shade's own repeats.
+    // True when nothing had to be sent too: there is no favorite, or the shade
+    // is at it.  repeat is for the My, and is kept below the long press that
+    // stores a favorite.  A simulated favorite moves with the shade's own.
     bool moveToMyPosition(uint32_t now) { return this->moveToMyPosition(this->remote.repeats, now); }
     bool moveToMyPosition(uint8_t repeat, uint32_t now);
 
@@ -126,6 +126,8 @@ class ShadeBehaviour {
     bool settingMyPos = false;
     bool settingPos = false;
     bool settingTiltPos = false;
+    // Commands the link took, to tell whether a call sent one.
+    uint32_t sentCount = 0;
     uint32_t awaitMy = 0;
     // Radio jobs whose outcome decides what the motor really did.
     ShadeTxState tx;

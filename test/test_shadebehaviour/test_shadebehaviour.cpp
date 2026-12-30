@@ -1,5 +1,6 @@
 #include <unity.h>
 #include <vector>
+#include "esp_log.h"
 #include "ShadeBehaviour.h"
 
 // Scenario tests pinning what ShadeBehaviour does today, moved unchanged from
@@ -618,17 +619,80 @@ static void test_move_to_the_favorite_uses_the_shades_repeats() {
   TEST_ASSERT_TRUE(r.b.moveToMyPosition(r.now));
   TEST_ASSERT_EQUAL_UINT8(3, r.lastSent().repeat);
 }
+// 35 repeats is the long press that stores or clears the motor's favorite.
+static void test_my_command_to_the_favorite_is_kept_below_a_long_press() {
+  Rig r;
+  r.b.restore(0, 0, 60, -1);
+  TEST_ASSERT_TRUE(r.b.sendCommand(somfy_commands::My, 34, 0, r.now));
+  TEST_ASSERT_EQUAL_UINT8(34, r.lastSent().repeat);
+  Rig l;
+  l.b.restore(0, 0, 60, -1);
+  TEST_ASSERT_TRUE(l.b.sendCommand(somfy_commands::My, 40, 0, l.now));
+  TEST_ASSERT_EQUAL_UINT8(34, l.lastSent().repeat);
+}
+// Sends a My as a client does, and expects a warning if nothing went out.
+static void assertMySendsNothing(Rig &r) {
+  const int warnings = espLogWarnings;
+  TEST_ASSERT_TRUE(r.b.sendCommand(somfy_commands::My, 1, 0, r.now));
+  TEST_ASSERT_EQUAL(0, r.link.sent.size());
+  TEST_ASSERT_EQUAL(warnings + 1, espLogWarnings);
+}
 // The motor would take the My for a favorite the shade doesn't know about.
 static void test_my_command_without_a_favorite_sends_nothing() {
   Rig r;
-  TEST_ASSERT_TRUE(r.b.sendCommand(somfy_commands::My, 1, 0, r.now));
-  TEST_ASSERT_EQUAL(0, r.link.sent.size());
+  assertMySendsNothing(r);
 }
 static void test_my_command_at_the_favorite_sends_nothing() {
   Rig r;
   r.b.restore(60, 0, 60, -1);
+  assertMySendsNothing(r);
+}
+static void test_my_command_at_a_simulated_favorite_sends_nothing() {
+  Rig tiltOnly;
+  tiltOnly.settings.simMy = true;
+  tiltOnly.settings.tiltType = tilt_types::tiltonly;
+  tiltOnly.b.restore(100, 30, -1, 30);
+  assertMySendsNothing(tiltOnly);
+  // A tilt, but no favorite for it.
+  Rig integrated;
+  integrated.settings.simMy = true;
+  integrated.settings.tiltType = tilt_types::integrated;
+  integrated.b.restore(60, 0, 60, -1);
+  assertMySendsNothing(integrated);
+}
+static void test_my_command_to_a_2_button_dry_contact_sends_nothing() {
+  Rig r;
+  r.settings.shadeType = shade_types::drycontact2;
+  r.b.restore(0, 0, 60, -1);
+  assertMySendsNothing(r);
+}
+static void test_my_command_that_is_sent_gives_no_warning() {
+  Rig r;
+  r.b.restore(0, 0, 60, -1);
+  const int warnings = espLogWarnings;
   TEST_ASSERT_TRUE(r.b.sendCommand(somfy_commands::My, 1, 0, r.now));
+  TEST_ASSERT_EQUAL(1, r.link.sent.size());
+  TEST_ASSERT_EQUAL(warnings, espLogWarnings);
+}
+// The group or the remote has sent the My, the shade has nothing to send.
+static void test_my_from_a_group_or_remote_gives_no_warning() {
+  Rig r;
+  r.settings.simMy = true;
+  const int warnings = espLogWarnings;
+  r.b.onGroupCommand(somfy_commands::My, 1, r.now);
+  r.press(somfy_commands::My);
+  r.wait(600);
   TEST_ASSERT_EQUAL(0, r.link.sent.size());
+  TEST_ASSERT_EQUAL(warnings, espLogWarnings);
+}
+static void test_my_command_to_a_simulated_favorite_uses_the_shades_repeats() {
+  Rig r;
+  r.settings.simMy = true;
+  r.remote.repeats = 3;
+  r.b.restore(0, 0, 60, -1);
+  TEST_ASSERT_TRUE(r.b.sendCommand(somfy_commands::My, 7, 0, r.now));
+  ASSERT_CMD(somfy_commands::Down, r.lastSent().cmd);
+  TEST_ASSERT_EQUAL_UINT8(3, r.lastSent().repeat);
 }
 // At the lift favorite but not the tilt one: the My is still sent.
 static void test_my_command_with_only_the_tilt_off_is_sent() {
@@ -718,8 +782,14 @@ int main(int argc, char **argv) {
   RUN_TEST(test_sim_my_favorite_moves_to_it);
   RUN_TEST(test_my_command_to_the_favorite_uses_its_repeat);
   RUN_TEST(test_move_to_the_favorite_uses_the_shades_repeats);
+  RUN_TEST(test_my_command_to_the_favorite_is_kept_below_a_long_press);
   RUN_TEST(test_my_command_without_a_favorite_sends_nothing);
   RUN_TEST(test_my_command_at_the_favorite_sends_nothing);
+  RUN_TEST(test_my_command_at_a_simulated_favorite_sends_nothing);
+  RUN_TEST(test_my_command_to_a_2_button_dry_contact_sends_nothing);
+  RUN_TEST(test_my_command_that_is_sent_gives_no_warning);
+  RUN_TEST(test_my_from_a_group_or_remote_gives_no_warning);
+  RUN_TEST(test_my_command_to_a_simulated_favorite_uses_the_shades_repeats);
   RUN_TEST(test_my_command_with_only_the_tilt_off_is_sent);
   RUN_TEST(test_garage_my_toggles_open_and_shut);
   RUN_TEST(test_travel_across_the_millis_wrap);
