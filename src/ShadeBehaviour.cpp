@@ -4,6 +4,9 @@
 static const char *TAG = "Somfy";
 
 #define SETMY_REPEATS 35
+// The most repeats for a My to the favorite.  More is a press long enough to
+// store or clear it, which the shade wouldn't know about.
+#define MAX_MY_REPEATS (SETMY_REPEATS - 1)
 #define TILT_REPEATS 15
 
 // How long a shade's simulated movement waits for its command to go on air
@@ -59,6 +62,7 @@ somfy_commands ShadeBehaviour::transformCommand(somfy_commands cmd) const { retu
 send_result_t ShadeBehaviour::transmit(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint16_t delayMs, bool priority, uint32_t now) {
   const send_result_t result = this->link.send(cmd, repeat, stepSize, delayMs, priority);
   if(!result.sent) return result;
+  this->sentCount++;
   // The link has put the frame in lastFrame and every other shade has heard
   // it.  The shade hears it too, as if a remote had sent it.
   this->onFrame(this->lastFrame, true, now);
@@ -1022,27 +1026,27 @@ bool ShadeBehaviour::storeMyPosition(float pos, float tiltPos, uint32_t now) {
   this->emitState();
   return sent;
 }
-bool ShadeBehaviour::moveToMyPosition(uint32_t now) {
+bool ShadeBehaviour::moveToMyPosition(uint8_t repeat, uint32_t now) {
   if(!this->isIdle()) return true;
   ESP_LOGI(TAG, "Moving to My Position");
   if(this->settings.tiltType == tilt_types::tiltonly) {
     this->p_currentPos(100.0f);
     this->p_myPos(-1.0f);
   }
-  if(this->s.currentPos == this->s.myPos) {
-    if(this->settings.tiltType != tilt_types::none) {
-      if(this->s.currentTiltPos == this->s.myTiltPos) return true; // Nothing to see here since we are already here.
-    }
-    else
-      return true;
-  }
+  if(this->s.currentPos == this->s.myPos && (this->settings.tiltType == tilt_types::none || this->s.currentTiltPos == this->s.myTiltPos)) return true; // Nothing to see here since we are already here.
   if(this->s.myPos == -1 && (this->settings.tiltType == tilt_types::none || this->s.myTiltPos == -1)) return true;
   this->settingPos = false;
   if(this->settings.simMy) {
     ESP_LOGI(TAG, "Moving to simulated favorite");
     if(!this->moveToTarget(this->s.myPos, this->s.myTiltPos, now)) return false;
   }
-  else if(!this->transmit(somfy_commands::My, this->remote.repeats, 0, 0, false, now).sent) return false;
+  else {
+    if(repeat > MAX_MY_REPEATS) {
+      ESP_LOGW(TAG, "[Shade %u] Limiting My from %u to %u repeats, more would change the favorite", this->shadeId, repeat, MAX_MY_REPEATS);
+      repeat = MAX_MY_REPEATS;
+    }
+    if(!this->transmit(somfy_commands::My, repeat, 0, 0, false, now).sent) return false;
+  }
   if(this->settings.tiltType != tilt_types::tiltonly && this->s.myPos >= 0.0f && this->s.myPos <= 100.0f) this->p_target(this->s.myPos);
   if(this->s.myTiltPos >= 0.0f && this->s.myTiltPos <= 100.0f) this->p_tiltTarget(this->s.myTiltPos);
   return true;
@@ -1104,12 +1108,17 @@ bool ShadeBehaviour::sendCommand(somfy_commands cmd, uint8_t repeat, uint8_t ste
       if(!this->transmit(cmd, repeat, 0, 0, false, now).sent) return false;
     }
     else if(this->settings.shadeType == shade_types::drycontact2){
-        ESP_LOGD(TAG, "Send command start 1");
+      ESP_LOGW(TAG, "[Shade %u] My not sent, a 2-button dry contact has no My", this->shadeId);
       return true;
     }
     else if(this->isIdle()) {
-      bool sent = this->moveToMyPosition(now);
-        ESP_LOGD(TAG, "Send command end 2");
+      const uint32_t sentBefore = this->sentCount;
+      bool sent = this->moveToMyPosition(repeat, now);
+      // Only a client is told: a remote or a group has sent its own My.
+      if(sent && this->sentCount == sentBefore)
+        ESP_LOGW(TAG, "[Shade %u] Nothing sent for My, %s", this->shadeId,
+            this->s.myPos < 0.0f && (this->settings.tiltType == tilt_types::none || this->s.myTiltPos < 0.0f) ? "no favorite is set" : "already at the favorite");
+      ESP_LOGD(TAG, "Send command end 2");
       return sent;
     }
     else {
