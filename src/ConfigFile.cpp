@@ -7,6 +7,7 @@
 #include "Utils.h"
 #include "ConfigSettings.h"
 #include "RollingCode.h"
+#include "ShadeSettings.h"
 
 static const char *TAG = "ConfigFile";
 
@@ -276,7 +277,8 @@ void ShadeConfigFile::readShade(SomfyShade *shade) {
   shade->lastRollingCode = rec.lastRollingCode;
   if(shade->getRemoteAddress() != 0) shade->lastRollingCode = keepRollingCode(pref, shade, rec.lastRollingCode, this->restoring);
   pref.end();
-  shade->setFlags(rec.flags);
+  // The file still holds the sensor state of when it was saved.
+  shade->setFlags(loadedShadeFlags(rec.flags));
   // The targets are where the shade is.
   shade->restore(rec.currentPos, rec.currentTiltPos, rec.myPos, rec.myTiltPos);
   shade->flipCommands = rec.flipCommands;

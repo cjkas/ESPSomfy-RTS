@@ -158,6 +158,11 @@ void somfy_frame_t::decodeFrame(byte* frame) {
     this->remoteAddress = (decoded[6] + (decoded[5] << 8) + (decoded[4] << 16));
     this->valid = this->checksum == checksum && this->remoteAddress > 0 && this->remoteAddress < 16777215;
     if (this->cmd != somfy_commands::Sensor && this->valid) this->valid = (this->rollingCode > 0);
+    // A sensor frame carries its status (sunny, windy, demo) in the low four
+    // bits of the rolling code field, and the rest is 0.  With only a 4-bit
+    // checksum about one corrupted frame in 16 passes it, and a corrupted
+    // sensor frame sets random sun and wind state: a wind alarm on a calm day.
+    if (this->cmd == somfy_commands::Sensor && this->valid) this->valid = (this->rollingCode <= 0x0F);
     // Next lets process some of the RTS extensions for 80-bit frames
     if(this->valid && this->proto == radio_proto::RTS && this->bitLength == 80) {
       // Do a parity checksum on the 80 bit data.

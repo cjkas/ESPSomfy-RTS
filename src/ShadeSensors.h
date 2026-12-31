@@ -18,6 +18,19 @@
 // A remote Down is ignored this long after the last windy sensor frame.
 #define SOMFY_NO_WIND_REMOTE_TIMEOUT SECS_TO_MILLIS(30)
 
+// Whether the firmware works out what a motor does on its own when a sensor
+// reports sun or wind (retract after 2 s of wind, follow the sun, ignore a
+// remote Down for 30 s after wind) and moves the shade's position with it.
+// That matches motors that act on the sensor's status frames.  Sensors such
+// as the Eolis RTS instead send the motors real Up and Down frames, which
+// are already tracked like any remote, so predicting on top of that shows
+// the shade moving on every short gust while the motor stays put.  Build
+// with -DSOMFY_SIMULATE_SENSOR_MOVES=0 for those; the sun and wind state is
+// still received and reported either way.
+#ifndef SOMFY_SIMULATE_SENSOR_MOVES
+#define SOMFY_SIMULATE_SENSOR_MOVES 1
+#endif
+
 // What the weather tells a shade to do.
 enum class SensorMove : uint8_t {
   none,
@@ -28,6 +41,8 @@ enum class SensorMove : uint8_t {
 // The sensor timers of one shade.  Times are millis(); a start of 0 means the
 // timer isn't running.
 struct ShadeSensors {
+  // SOMFY_SIMULATE_SENSOR_MOVES; the tests switch it.
+  static bool predictMoves;
   uint32_t sunStart = 0;
   uint32_t noSunStart = 0;
   uint32_t windStart = 0;
@@ -42,12 +57,13 @@ struct ShadeSensors {
   // windy what the frame reports.
   void onSensorFrame(bool wasSunny, bool wasWindy, bool sunny, bool windy, uint32_t now);
   // Fires the timers that are due, each once.  Sun only moves the shade while
-  // the sun flag is on; wind always does.
+  // the sun flag is on; wind always does.  Nothing without predictMoves.
   SensorMove check(bool sunFlag, bool sunny, bool windy, uint32_t now);
   // Where turning the sun flag on sends the shade right away.  Nothing while
-  // it's windy or while a timer is still running.
+  // it's windy or while a timer is still running, or without predictMoves.
   SensorMove onSunFlag(bool sunny, bool windy) const;
   // Whether a remote Down is ignored because the sensor reported wind lately.
+  // Never without predictMoves.
   bool windBlocksDown(uint32_t now) const;
 };
 // The targets a sensor move sets.  A tilt-only shade only moves its tilt and

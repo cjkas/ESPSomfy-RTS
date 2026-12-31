@@ -32,6 +32,15 @@ struct ShadeSettings {
 static const uint8_t SHADE_SETTING_FLAGS = static_cast<uint8_t>(somfy_flags_t::SunSensor) |
   static_cast<uint8_t>(somfy_flags_t::Light) | static_cast<uint8_t>(somfy_flags_t::SimMy);
 
+// The state bits a sensor reports over the air (sunny, windy, demo mode).
+// They hold until the sensor's next frame, so a saved copy is stale: the
+// windy of a gust survived every reboot.  The sun flag is the user's and
+// stays.
+static const uint8_t SHADE_SENSOR_STATE_FLAGS = static_cast<uint8_t>(somfy_flags_t::Windy) |
+  static_cast<uint8_t>(somfy_flags_t::Sunny) | static_cast<uint8_t>(somfy_flags_t::DemoMode);
+// A flags byte read from shades.cfg or a backup, less the sensor's state.
+inline uint8_t loadedShadeFlags(uint8_t flags) { return flags & ~SHADE_SENSOR_STATE_FLAGS; }
+
 // The flags byte as it is saved and sent, put together from where its bits live.
 inline uint8_t joinShadeFlags(const ShadeSettings &settings, bool light, uint8_t stateFlags) {
   uint8_t flags = stateFlags & ~SHADE_SETTING_FLAGS;
