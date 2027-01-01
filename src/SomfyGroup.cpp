@@ -53,6 +53,14 @@ bool SomfyGroup::sendCommand(somfy_commands cmd, uint8_t repeat, uint8_t stepSiz
   // This sendCommand function will always be called externally. sendCommand at the remote level
   // is expected to be called internally when the motor needs commanded.
   if(this->bitLength == 0) this->bitLength = somfy.transceiver.config.type;
+  // A Euro Tilt shade only travels on a long press.
+  tilt_types tilts[SOMFY_MAX_GROUPED_SHADES];
+  uint8_t count = 0;
+  for(uint8_t i = 0; i < SOMFY_MAX_GROUPED_SHADES; i++) {
+    SomfyShade *shade = this->linkedShades[i] != 0 ? somfy.getShadeById(this->linkedShades[i]) : nullptr;
+    if(shade) tilts[count++] = shade->tiltType;
+  }
+  repeat = groupRepeats(cmd, tilts, count, repeat);
   // Leave the group and its shades alone if the radio didn't take the command.
   const send_result_t sent = this->sendCommandAfter(cmd, repeat, stepSize, 0);
   if(!sent) return false;

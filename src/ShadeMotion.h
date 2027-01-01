@@ -57,6 +57,19 @@ struct StepTargets {
 StepTargets stepTargets(tilt_types tilt, int8_t dir, float pos, float tiltPos,
     uint32_t upTime, uint32_t downTime, uint32_t tiltTime, uint16_t stepSize, uint8_t frameStepSize);
 
+// The fewest repeats that raise or lower a Euro Tilt motor.  It only travels on
+// a long press, about 2 seconds, and takes a shorter one for a slat step.  With
+// frames about 140 ms apart 15 repeats are 2.1 s, so one missed frame already
+// made it a short press (#157).  20 are 2.8 s, which leaves a few to spare.
+#define EURO_LIFT_REPEATS 20
+// The repeats to send so an Up or Down moves the lift of a shade with this
+// tilt: repeat, or more when a Euro Tilt motor needs a longer press.
+uint8_t liftRepeats(tilt_types tilt, uint8_t repeat);
+// The repeats to send for a group's cmd, given the tilt types of its shades.
+// An Up or Down is made long enough for a Euro Tilt shade, unless there is a
+// Tilt Motor too: a long press turns that one's slats instead of moving it.
+uint8_t groupRepeats(somfy_commands cmd, const tilt_types *tilts, uint8_t count, uint8_t repeat);
+
 // What a held shade does on this pass of checkMovement().
 enum class TxHoldCheck {
   none,     // Nothing is held.

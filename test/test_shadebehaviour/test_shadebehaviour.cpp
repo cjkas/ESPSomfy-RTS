@@ -604,6 +604,96 @@ static void test_remote_my_held_sets_the_favorite() {
   ASSERT_POS(30, r.st().target);
   TEST_ASSERT_TRUE(r.events.saves > 0);
 }
+static void euroTilt(Rig &r, uint8_t repeats) {
+  r.settings.shadeType = shade_types::blind;
+  r.settings.tiltType = tilt_types::euromode;
+  r.remote.repeats = repeats;
+}
+// A Euro Tilt motor takes too short a press for a slat step (#157).
+static void test_euro_tilt_up_and_down_are_a_long_press() {
+  for(somfy_commands cmd : {somfy_commands::Up, somfy_commands::Down}) {
+    Rig r;
+    euroTilt(r, 1);
+    r.b.restore(50, 0, -1, -1);
+    TEST_ASSERT_TRUE(r.b.sendCommand(cmd, 1, 0, r.now));
+    ASSERT_CMD(cmd, r.lastSent().cmd);
+    TEST_ASSERT_EQUAL_UINT8(20, r.lastSent().repeat);
+    // More repeats than that are sent as asked.
+    Rig m;
+    euroTilt(m, 1);
+    m.b.restore(50, 0, -1, -1);
+    m.b.sendCommand(cmd, 30, 0, m.now);
+    TEST_ASSERT_EQUAL_UINT8(30, m.lastSent().repeat);
+  }
+}
+static void test_euro_tilt_move_to_target_is_a_long_press() {
+  Rig r;
+  euroTilt(r, 10);
+  r.b.restore(100, 0, -1, -1);
+  r.b.moveToTarget(75, -1, r.now);
+  ASSERT_CMD(somfy_commands::Up, r.lastSent().cmd);
+  TEST_ASSERT_EQUAL_UINT8(20, r.lastSent().repeat);
+  Rig m;
+  euroTilt(m, 30);
+  m.b.restore(100, 0, -1, -1);
+  m.b.moveToTarget(75, -1, m.now);
+  TEST_ASSERT_EQUAL_UINT8(30, m.lastSent().repeat);
+  // Only the slats turn.
+  Rig t;
+  euroTilt(t, 1);
+  t.b.restore(100, 0, -1, -1);
+  t.b.moveToTarget(100, 50, t.now);
+  TEST_ASSERT_EQUAL_UINT8(15, t.lastSent().repeat);
+}
+static void test_euro_tilt_same_direction_again_keeps_its_repeats() {
+  Rig r;
+  euroTilt(r, 2);
+  r.b.restore(100, 0, -1, -1);
+  r.b.sendCommand(somfy_commands::Up, 2, 0, r.now);
+  r.event(tx_event_t::started, r.lastSent().ticket);
+  r.run(2000);
+  // This one stops the motor.
+  r.b.sendCommand(somfy_commands::Up, 2, 0, r.now);
+  TEST_ASSERT_EQUAL_UINT8(2, r.lastSent().repeat);
+  r.run(10);
+  TEST_ASSERT_TRUE(r.b.isIdle());
+}
+static void test_other_tilts_move_the_lift_with_the_repeats_asked() {
+  for(tilt_types tilt : {tilt_types::none, tilt_types::tiltmotor, tilt_types::integrated}) {
+    Rig r;
+    r.settings.tiltType = tilt;
+    r.remote.repeats = 3;
+    r.b.restore(50, 0, -1, -1);
+    r.b.sendCommand(somfy_commands::Up, 2, 0, r.now);
+    TEST_ASSERT_EQUAL_UINT8(2, r.lastSent().repeat);
+    Rig m;
+    m.settings.tiltType = tilt;
+    m.remote.repeats = 3;
+    m.b.restore(50, 0, -1, -1);
+    m.b.moveToTarget(75, -1, m.now);
+    TEST_ASSERT_EQUAL_UINT8(3, m.lastSent().repeat);
+  }
+}
+static void test_tilt_commands_keep_their_repeats() {
+  Rig r;
+  r.settings.tiltType = tilt_types::tiltmotor;
+  r.b.restore(50, 50, -1, -1);
+  r.b.sendTiltCommand(somfy_commands::Up, r.now);
+  TEST_ASSERT_EQUAL_UINT8(15, r.lastSent().repeat);
+  Rig e;
+  euroTilt(e, 2);
+  e.b.restore(50, 50, -1, -1);
+  e.b.sendTiltCommand(somfy_commands::Up, e.now);
+  TEST_ASSERT_EQUAL_UINT8(2, e.lastSent().repeat);
+}
+static void test_remote_held_up_on_a_euro_tilt_moves_the_lift_from_15_repeats() {
+  Rig r;
+  euroTilt(r, 1);
+  r.b.restore(50, 50, -1, -1);
+  r.press(somfy_commands::Up, 15);
+  r.wait(600);
+  ASSERT_POS(0, r.st().target);
+}
 static void test_remote_held_up_on_a_tilt_motor_tilts() {
   Rig r;
   r.settings.shadeType = shade_types::blind;
@@ -1097,6 +1187,12 @@ int main(int argc, char **argv) {
   RUN_TEST(test_remote_my_when_idle_goes_to_the_favorite_after_half_a_second);
   RUN_TEST(test_remote_my_waits_half_a_second_across_the_millis_wrap);
   RUN_TEST(test_remote_my_held_sets_the_favorite);
+  RUN_TEST(test_euro_tilt_up_and_down_are_a_long_press);
+  RUN_TEST(test_euro_tilt_move_to_target_is_a_long_press);
+  RUN_TEST(test_euro_tilt_same_direction_again_keeps_its_repeats);
+  RUN_TEST(test_other_tilts_move_the_lift_with_the_repeats_asked);
+  RUN_TEST(test_tilt_commands_keep_their_repeats);
+  RUN_TEST(test_remote_held_up_on_a_euro_tilt_moves_the_lift_from_15_repeats);
   RUN_TEST(test_remote_held_up_on_a_tilt_motor_tilts);
   RUN_TEST(test_remote_step_uses_the_frames_step_size);
   RUN_TEST(test_a_held_step_button_steps_once);
