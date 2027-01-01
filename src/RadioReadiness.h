@@ -24,11 +24,8 @@ struct radio_readings_t {
 
 // The carrier in MHz that FREQ2:FREQ1:FREQ0 selects with the 26 MHz crystal.
 float radioFrequencyMHz(uint32_t freqWord);
-// True when the registers say a CC1101 is wired up and configured for async
-// OOK/ASK on the pins and frequency (MHz) we asked for.
-bool radioRegistersReady(const radio_readings_t &r, float requestedMHz);
-// The part of it that is about the registers only, not what the chip says it
-// is: they hold what the setup wrote.  After a reset of the CC1101 they don't.
+// True when the registers hold what the setup wrote: async OOK/ASK on the pins
+// and frequency (MHz) we asked for.  After a reset of the CC1101 they don't.
 bool radioSettingsKept(const radio_readings_t &r, float requestedMHz);
 
 // Why the radio can't be used.
@@ -108,13 +105,20 @@ radio_fault_t radioPrepareTransmit(bool integratedRadio, radio_fault_t fault, Tr
 // before the radio is taken out of TX.  The CC1101 stays in TX until it is told
 // to leave it: in asynchronous serial mode no packet ends and no FIFO runs
 // empty.  One that isn't there was reset (a dip in its supply) or has gone.
-// stillTransmitting() reads the state once; setupFault() then finds out why.
+// stillTransmitting() reads the state once, and is asked again before the radio
+// is taken for stopped: one bad read must not stop a healthy one.  setupFault()
+// then finds out why.
 template<class StillTransmitting, class SetupFault>
 radio_fault_t radioSentFault(StillTransmitting stillTransmitting, SetupFault setupFault) {
-  if(stillTransmitting()) return radio_fault_t::none;
+  if(stillTransmitting() || stillTransmitting()) return radio_fault_t::none;
   const radio_fault_t fault = setupFault();
   return fault == radio_fault_t::none ? radio_fault_t::transmit : fault;
 }
+
+// Whether the motor got all of a job: every frame was sent, and the radio was
+// transmitting to the end (radioSentFault()).  One that wasn't is reported as
+// cut short, so a favorite the motor may not have stored isn't kept.
+bool radioJobComplete(bool allSent, radio_fault_t sentFault);
 
 // CC1101_MARCSTATE value while receiving.
 #define RADIO_MARCSTATE_RX 0x0D
@@ -175,6 +179,12 @@ radio_init_step_t radioInitStep(bool lastCompleted, uint8_t hangs, uint8_t maxTr
 // set up and sends, see radioSends().  A disabled generic radio takes every job
 // and sends nothing, so its shades are simulated, as before.
 bool radioMayTransmit(bool integratedRadio, bool enabled, bool sends);
+// Whether the radio takes a job now.  One it can't send is refused, which keeps
+// the rolling code, except a stop (somfy_tx_job_t::stopWaitMs): that waits for
+// the radio to be set up again, which takes about 0.1 s, rather than let the
+// motor run on.  Only for the first try after the fault was found: once that
+// failed (recoveryFailed) a dead radio costs no more tries and rolling codes.
+bool radioTakesJob(bool integratedRadio, bool enabled, bool sends, radio_fault_t fault, bool stop, bool recoveryFailed);
 
 // Why a request that needs the whole radio (a frequency scan, which receives)
 // is refused, or nullptr when it may go ahead.  Texts are the ones clients show.

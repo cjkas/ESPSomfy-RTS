@@ -25,64 +25,66 @@ static radio_readings_t healthy() {
   return r;
 }
 static const float MHZ = 433.42f;
+// As the integrated radio, whose part and version count too.
+static bool ready(const radio_readings_t &r, float mhz) { return radioSetupFault(true, r, mhz, true) == radio_fault_t::none; }
 
 static void test_frequency_word_converts_to_mhz() {
   TEST_ASSERT_FLOAT_WITHIN(0.01f, 433.42f, radioFrequencyMHz(0x10AB85));
   TEST_ASSERT_EQUAL_FLOAT(0.0f, radioFrequencyMHz(0));
 }
 static void test_a_healthy_radio_is_ready() {
-  TEST_ASSERT_TRUE(radioRegistersReady(healthy(), MHZ));
+  TEST_ASSERT_TRUE(ready(healthy(), MHZ));
 }
 static void test_a_part_that_is_not_a_cc1101_is_refused() {
   radio_readings_t r = healthy();
   r.partnum = 1;
-  TEST_ASSERT_FALSE(radioRegistersReady(r, MHZ));
+  TEST_ASSERT_FALSE(ready(r, MHZ));
   r.partnum = 0xFF;
-  TEST_ASSERT_FALSE(radioRegistersReady(r, MHZ));
+  TEST_ASSERT_FALSE(ready(r, MHZ));
 }
 static void test_no_chip_answering_is_refused() {
   radio_readings_t r = healthy();
   r.version = 0;
-  TEST_ASSERT_FALSE(radioRegistersReady(r, MHZ));
+  TEST_ASSERT_FALSE(ready(r, MHZ));
   r.version = 0xFF;
-  TEST_ASSERT_FALSE(radioRegistersReady(r, MHZ));
+  TEST_ASSERT_FALSE(ready(r, MHZ));
 }
 static void test_gdo_pins_must_carry_the_async_data() {
   radio_readings_t r = healthy();
   r.iocfg0 = 0;
-  TEST_ASSERT_FALSE(radioRegistersReady(r, MHZ));
+  TEST_ASSERT_FALSE(ready(r, MHZ));
   r = healthy();
   r.iocfg2 = 0;
-  TEST_ASSERT_FALSE(radioRegistersReady(r, MHZ));
+  TEST_ASSERT_FALSE(ready(r, MHZ));
 }
 static void test_packet_format_and_modulation_must_be_set() {
   radio_readings_t r = healthy();
   r.pktctrl0 = 0;
-  TEST_ASSERT_FALSE(radioRegistersReady(r, MHZ));
+  TEST_ASSERT_FALSE(ready(r, MHZ));
   r = healthy();
   r.pktctrl0 = 0x10; // only part of the async format bits
-  TEST_ASSERT_FALSE(radioRegistersReady(r, MHZ));
+  TEST_ASSERT_FALSE(ready(r, MHZ));
   r = healthy();
   r.mdmcfg2 = 0;
-  TEST_ASSERT_FALSE(radioRegistersReady(r, MHZ));
+  TEST_ASSERT_FALSE(ready(r, MHZ));
   r = healthy();
   r.mdmcfg2 = 0x0C; // 2-FSK instead of OOK
-  TEST_ASSERT_FALSE(radioRegistersReady(r, MHZ));
+  TEST_ASSERT_FALSE(ready(r, MHZ));
 }
 static void test_unrelated_register_bits_are_ignored() {
   radio_readings_t r = healthy();
   r.pktctrl0 = 0x3F;
   r.mdmcfg2 = 0xBF;
-  TEST_ASSERT_TRUE(radioRegistersReady(r, MHZ));
+  TEST_ASSERT_TRUE(ready(r, MHZ));
 }
 static void test_the_frequency_readback_must_match_the_request() {
   radio_readings_t r = healthy();
   r.freqWord = 0;
-  TEST_ASSERT_FALSE(radioRegistersReady(r, MHZ));
+  TEST_ASSERT_FALSE(ready(r, MHZ));
   r.freqWord = 0x10AB85 + 100; // 0.04 MHz away
-  TEST_ASSERT_FALSE(radioRegistersReady(r, MHZ));
-  TEST_ASSERT_FALSE(radioRegistersReady(healthy(), 433.92f));
-  TEST_ASSERT_FALSE(radioRegistersReady(healthy(), NAN));
+  TEST_ASSERT_FALSE(ready(r, MHZ));
+  TEST_ASSERT_FALSE(ready(healthy(), 433.92f));
+  TEST_ASSERT_FALSE(ready(healthy(), NAN));
 }
 
 static void test_rx_state_ready() {
@@ -290,6 +292,31 @@ static void test_a_radio_that_did_not_transmit_has_to_show_it_does() {
   { Steps s; s.setups = s.receives = {radio_fault_t::receive}; ASSERT_STEPS(radio_fault_t::receive, "str", s.recover(false, radio_fault_t::transmit)); }
 }
 
+static void test_a_stop_waits_for_a_radio_that_may_come_back() {
+  for(bool integrated : { false, true }) {
+    for(radio_fault_t f : FAULTS) {
+      const bool sends = radioSends(integrated, f);
+      // Anything else keeps its rolling code.
+      TEST_ASSERT_EQUAL(sends, radioTakesJob(integrated, true, sends, f, false, false));
+      // A bad pin, frequency or a setup that hangs isn't tried again.
+      TEST_ASSERT_EQUAL(sends || radioFaultRecoverable(f), radioTakesJob(integrated, true, sends, f, true, false));
+      // Nor does a stop wait for a radio that was tried since.
+      TEST_ASSERT_EQUAL(sends, radioTakesJob(integrated, true, sends, f, true, true));
+    }
+    TEST_ASSERT_TRUE(radioTakesJob(integrated, true, true, OK, false, false));
+    // While a save sets it up there is no fault yet.
+    TEST_ASSERT_FALSE(radioTakesJob(integrated, true, false, OK, true, false));
+  }
+  // Disabled: a generic one takes everything, as before.
+  TEST_ASSERT_TRUE(radioTakesJob(false, false, false, OK, false, false));
+  TEST_ASSERT_FALSE(radioTakesJob(true, false, false, radio_fault_t::transmit, true, false));
+}
+static void test_a_job_the_radio_stopped_during_is_not_complete() {
+  TEST_ASSERT_TRUE(radioJobComplete(true, OK));
+  TEST_ASSERT_FALSE(radioJobComplete(false, OK));
+  for(radio_fault_t f : FAULTS) TEST_ASSERT_FALSE(radioJobComplete(true, f));
+}
+
 // What is asked after the last frame, and how often.
 static radio_fault_t sentFault(bool stillTransmitting, radio_fault_t found, std::string &log) {
   return radioSentFault([&]() { log += 'm'; return stillTransmitting; }, [&]() { log += 'r'; return found; });
@@ -304,11 +331,16 @@ static void test_a_radio_that_stopped_while_sending_gets_the_fault_it_has() {
   for(radio_fault_t f : { radio_fault_t::settings, radio_fault_t::not_responding }) {
     std::string log;
     TEST_ASSERT_EQUAL(f, sentFault(false, f, log));
-    TEST_ASSERT_EQUAL_STRING("mr", log.c_str());
+    TEST_ASSERT_EQUAL_STRING("mmr", log.c_str());
   }
   // Its settings are whole, so all there is to say is that it left TX.
   std::string log;
   TEST_ASSERT_EQUAL(radio_fault_t::transmit, sentFault(false, OK, log));
+}
+static void test_one_bad_read_after_a_job_is_no_fault() {
+  unsigned int reads = 0;
+  TEST_ASSERT_EQUAL(OK, radioSentFault([&]() { return ++reads == 2; }, []() { return radio_fault_t::settings; }));
+  TEST_ASSERT_EQUAL_UINT(2, reads);
 }
 static void test_a_radio_that_stopped_while_sending_is_set_up_for_the_next_job() {
   for(radio_fault_t found : { OK, radio_fault_t::settings, radio_fault_t::not_responding }) {
@@ -616,6 +648,9 @@ int main(int, char **) {
   RUN_TEST(test_a_radio_that_stopped_while_sending_is_set_up_for_the_next_job);
   RUN_TEST(test_a_refused_command_names_the_fault_in_its_way);
   RUN_TEST(test_a_refused_command_without_a_fault);
+  RUN_TEST(test_a_stop_waits_for_a_radio_that_may_come_back);
+  RUN_TEST(test_a_job_the_radio_stopped_during_is_not_complete);
+  RUN_TEST(test_one_bad_read_after_a_job_is_no_fault);
   RUN_TEST(test_waiting_for_a_state_stops_as_soon_as_it_is_there);
   RUN_TEST(test_waiting_for_a_state_gives_up_after_the_limit);
   RUN_TEST(test_a_task_held_up_past_the_limit_reads_the_state_once_more);

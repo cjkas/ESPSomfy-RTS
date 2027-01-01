@@ -25,7 +25,8 @@ struct send_result_t {
 class MotorLink {
   public:
     // sent is false when the radio could not take the command.
-    virtual send_result_t send(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint16_t delayMs, bool priority) = 0;
+    // stopWaitMs as in somfy_tx_job_t.
+    virtual send_result_t send(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint16_t delayMs, bool priority, uint16_t stopWaitMs) = 0;
 };
 
 // What a shade's behaviour tells the rest of the firmware, as it happens.
@@ -76,8 +77,8 @@ class ShadeBehaviour {
     // A remote button may still be held: acts on lastFrame once it is clear
     // whether the press was short or long.
     void onWaitingFrame(uint32_t now);
-    // A group the shade belongs to sent cmd.
-    void onGroupCommand(somfy_commands cmd, uint8_t repeat, uint32_t now);
+    // A group the shade belongs to sent cmd, as radio job ticket (0 over GPIO).
+    void onGroupCommand(somfy_commands cmd, uint8_t repeat, uint32_t ticket, uint32_t now);
     // Every loop() pass: moves the simulated position, stops at the target and
     // stores the favorite.
     void tick(uint32_t now);
@@ -128,14 +129,30 @@ class ShadeBehaviour {
     bool settingTiltPos = false;
     // Commands the link took, to tell whether a call sent one.
     uint32_t sentCount = 0;
+    uint32_t sentTicket = 0;  // The last one's radio job.
     uint32_t awaitMy = 0;
     // Radio jobs whose outcome decides what the motor really did.
     ShadeTxState tx;
 
     // Sends through the link, then hears the frame as every other shade has
     // and waits for it to go on air if it sets the shade moving.
-    send_result_t transmit(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint16_t delayMs, bool priority, uint32_t now);
+    send_result_t transmit(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint16_t delayMs, bool priority, uint32_t now, uint16_t stopWaitMs = 0);
+    // Which way the shade is heading, 0 when it is at its target.
+    struct Heading {
+      int8_t dir = 0;
+      bool tilt = false;  // Only the tilt is.
+    };
+    Heading heading() const;
+    // How long a stop may wait for the radio while the shade moves this way.
+    uint16_t stopWait(const Heading &h) const;
+    // Follows a command as a stop when it ended the movement there was before it:
+    // if it never goes on air the motor runs on.
+    void noteStop(const Heading &before, uint32_t ticket, uint32_t now);
+    bool runCommand(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint32_t now);
+    bool runTiltCommand(somfy_commands cmd, uint32_t now);
     bool sendStop(int8_t dir, bool tilt, uint32_t now);
+    // Moves the tilt to its target once the lift was stopped at its own.
+    void tiltAfterStop(uint32_t now);
     bool sendSetMy(uint16_t delayMs, float oldPos, float oldTiltPos, uint32_t now);
     // Makes pos/tiltPos the favorite and tells the motor to store it.
     bool storeMyPosition(float pos, float tiltPos, uint32_t now);

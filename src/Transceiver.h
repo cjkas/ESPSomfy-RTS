@@ -75,7 +75,10 @@ class Transceiver {
     // A command was refused or dropped because of the fault, so set the radio
     // up soon.
     std::atomic<bool> _recoveryAsked{false};
-    uint32_t _lastRecovery = 0;     // millis(), under the radio lock
+    // The last time the radio was set up it didn't end up sending.
+    std::atomic<bool> _recoveryFailed{false};
+    // millis().  Written under the radio lock, the radio task reads it without.
+    std::atomic<uint32_t> _lastRecovery{0};
     uint16_t _emittedState = 0xFFFF; // what radioState last told the clients
     static void handleReceive();
     static void txTask(void *arg);
@@ -103,6 +106,8 @@ class Transceiver {
     void recoverIdle();
     uint32_t recoveryWait();
     bool mayTransmit() const;
+    // Takes the radio out of TX.
+    void leaveTransmit();
     // Tells the clients when the radio's state changed.  loop() only.
     void emitRadioState();
     bool transmitJob(somfy_tx_job_t &job);

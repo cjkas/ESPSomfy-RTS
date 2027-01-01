@@ -33,11 +33,18 @@ class RadioScheduler {
     // when nothing waits).  A job taken goes on air through start() and
     // ended().
     bool next(uint32_t now, somfy_tx_job_t &job, uint32_t &waitMs);
-    // The job taken is about to go on air.  False when it was flushed since,
+    // Called around setting the radio up again.  The stops waiting meanwhile,
+    // the job taken included, are held up by it and may be too late after it.
+    void recovering(bool on);
+    // Whether the job taken may still go on air.  Not when it was flushed
+    // since, or is a stop held up for longer than its stopWaitMs: the motor may
+    // have stopped at its limit, where a My means go to your favorite.
+    bool mayStart(uint32_t ticket, uint32_t now) const;
+    // The job taken is about to go on air.  False when it may not (any more),
     // it is then dropped and must not be sent.
     bool start(uint32_t ticket, uint32_t now);
-    // The job taken can't go on air: the radio doesn't transmit.  It is
-    // dropped, and with it the waiting jobs of its remote and those for a shade
+    // The job taken can't go on air: the radio doesn't transmit, or the stop is
+    // too late.  It is dropped, and with it the waiting jobs of its remote and those for a shade
     // that missed one.  The radio may be back for them, and a motor that missed
     // an Up takes the My after it as go to your favorite, not as stop.  One
     // dropped repeater frame drops the others, whose remotes aren't known.
@@ -68,6 +75,7 @@ class RadioScheduler {
     uint32_t taken = 0;
     somfy_tx_job_t takenJob;
     bool takenFlushed = false;
+    bool inRecovery = false;
     // When a job last went off air, for the delay of the job after it.
     uint32_t lastEnded = 0;
     bool endedOnce = false;
@@ -79,6 +87,7 @@ class RadioScheduler {
     bool outcomesFit() const;
     // Whether a job of the remote is still waiting.
     bool waitingFor(uint32_t remoteAddress) const;
+    bool tooLate(const somfy_tx_job_t &job, uint32_t now) const;
     void remove(uint8_t i);
     void post(tx_event_t type, const somfy_tx_job_t &job, uint32_t at);
 };

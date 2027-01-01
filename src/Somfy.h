@@ -70,7 +70,7 @@ class SomfyRemote : public RemoteSettings {
     virtual bool sendCommand(somfy_commands cmd, uint8_t repeat, uint8_t stepSize = 0);
     // hearsItself leaves this remote out of the echo, for a shade whose
     // ShadeBehaviour hears its own frame.
-    send_result_t sendCommandAfter(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint16_t delayMs, bool priority = false, bool hearsItself = false);
+    send_result_t sendCommandAfter(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint16_t delayMs, bool priority = false, bool hearsItself = false, uint16_t stopWaitMs = 0);
     bool sendSensorCommand(int8_t isWindy, int8_t isSunny, uint8_t repeat);
     bool repeatFrame(uint8_t repeat);
     virtual uint16_t p_lastRollingCode(uint16_t code);
@@ -112,7 +112,8 @@ class SomfyShade : public SomfyRemote, public ShadeSettings, private MotorLink, 
     void processFrame(somfy_frame_t &frame, bool internal = false);
     // The shade itself or the linked remote with this address, else nullptr.
     SomfyRemote *findRemote(uint32_t address);
-    void processInternalCommand(somfy_commands cmd, uint8_t repeat = 1);
+    // ticket is the radio job of the group that sent cmd.
+    void processInternalCommand(somfy_commands cmd, uint8_t repeat, uint32_t ticket);
     void markTxPending(uint32_t ticket);
     void processTxEvent(const somfy_tx_event_t &evt);
     bool isToggle() { return isToggleShade(this->shadeType); }
@@ -167,7 +168,7 @@ class SomfyShade : public SomfyRemote, public ShadeSettings, private MotorLink, 
     void unpublishDisco();
   private:
     // MotorLink: the radio or GPIO path every remote sends through.
-    send_result_t send(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint16_t delayMs, bool priority) override;
+    send_result_t send(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint16_t delayMs, bool priority, uint16_t stopWaitMs) override;
     // ShadeEvents
     void onChanged(uint16_t bits) override { this->changed |= bits; }
     void onCommand(somfy_commands cmd, const char *source, uint32_t sourceAddress) override { this->emitCommand(cmd, source, sourceAddress); }
@@ -264,10 +265,13 @@ class SomfyShadeController {
     SomfyShade * findShadeByRemoteAddress(uint32_t address);
     SomfyGroup * findGroupByRemoteAddress(uint32_t address);
     // Returns the radio job's ticket, 0 when the radio can't take it.
-    uint32_t sendFrame(somfy_frame_t &frame, uint8_t repeats = 0, uint16_t delayMs = 0, bool priority = false);
+    // Safe from any task.  shades is shadesHearing() the frame's remote on
+    // loop(), and 0 off it.  stopWaitMs as in somfy_tx_job_t.
+    uint32_t sendFrame(somfy_frame_t &frame, uint8_t repeats, uint32_t shades, uint16_t delayMs = 0, bool priority = false, uint16_t stopWaitMs = 0);
     // skip, when set, is left out: a shade that hears its own frame.
     void processFrame(somfy_frame_t &frame, bool internal = false, const SomfyRemote *skip = nullptr);
     // The shades whose motors hear the remote, its own or a group's, a bit each.
+    // Reads the shade model, so loop() only.
     uint32_t shadesHearing(uint32_t remoteAddress);
     void markTxPending(uint32_t remoteAddress, uint32_t ticket, const SomfyRemote *skip = nullptr);
     void processTxEvent(const somfy_tx_event_t &evt);

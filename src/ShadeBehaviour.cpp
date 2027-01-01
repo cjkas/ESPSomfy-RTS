@@ -59,10 +59,11 @@ void ShadeBehaviour::clearTilt() {
   this->s.currentTiltPos = 0;
 }
 somfy_commands ShadeBehaviour::transformCommand(somfy_commands cmd) const { return this->remote.flipCommands ? flipCommand(cmd) : cmd; }
-send_result_t ShadeBehaviour::transmit(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint16_t delayMs, bool priority, uint32_t now) {
-  const send_result_t result = this->link.send(cmd, repeat, stepSize, delayMs, priority);
+send_result_t ShadeBehaviour::transmit(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint16_t delayMs, bool priority, uint32_t now, uint16_t stopWaitMs) {
+  const send_result_t result = this->link.send(cmd, repeat, stepSize, delayMs, priority, stopWaitMs);
   if(!result.sent) return result;
   this->sentCount++;
+  this->sentTicket = result.ticket;
   // The link has put the frame in lastFrame and every other shade has heard
   // it.  The shade hears it too, as if a remote had sent it.
   this->onFrame(this->lastFrame, true, now);
@@ -76,6 +77,25 @@ bool ShadeBehaviour::isAtTarget() const {
   if(this->settings.tiltType == tilt_types::tiltonly) return fabs(this->s.currentTiltPos - this->s.tiltTarget) < epsilon;
   else if(this->settings.tiltType == tilt_types::none) return fabs(this->s.currentPos - this->s.target) < epsilon;
   return fabs(this->s.currentPos - this->s.target) < epsilon && fabs(this->s.currentTiltPos - this->s.tiltTarget) < epsilon; 
+}
+ShadeBehaviour::Heading ShadeBehaviour::heading() const {
+  // From the targets, as tick() does: the direction is from its last pass.
+  Heading h;
+  if(this->settings.tiltType != tilt_types::tiltonly && this->s.currentPos != this->s.target) h.dir = this->s.currentPos > this->s.target ? -1 : 1;
+  else if(this->settings.tiltType != tilt_types::none && this->s.currentTiltPos != this->s.tiltTarget) {
+    h.dir = this->s.currentTiltPos > this->s.tiltTarget ? -1 : 1;
+    h.tilt = true;
+  }
+  return h;
+}
+uint16_t ShadeBehaviour::stopWait(const Heading &h) const {
+  if(h.dir == 0) return 0;
+  return stopWaitMs(travelLeftMs(this->settings.tiltType, this->s.currentPos, this->s.currentTiltPos, h.dir, h.tilt,
+    this->settings.upTime, this->settings.downTime, this->settings.tiltTime));
+}
+void ShadeBehaviour::noteStop(const Heading &before, uint32_t ticket, uint32_t now) {
+  // Over GPIO there is no job that could be dropped.
+  if(ticket != 0 && before.dir != 0 && this->isAtTarget()) this->tx.stopSent(ticket, now, before.dir, before.tilt);
 }
 void ShadeBehaviour::tick(uint32_t now) {
   const uint32_t curTime = now;
@@ -134,7 +154,7 @@ void ShadeBehaviour::tick(uint32_t now) {
           if(!isAtTarget()) {
             ESP_LOGD(TAG, "We are not at our tilt target: %.2f", this->s.tiltTarget);
             // We now need to move the tilt to the position we requested.
-            this->moveToTiltTarget(this->s.tiltTarget, now);
+            this->tiltAfterStop(now);
           }
         }
       }
@@ -161,7 +181,7 @@ void ShadeBehaviour::tick(uint32_t now) {
           if(!isAtTarget()) {
             ESP_LOGD(TAG, "We are not at our tilt target: %.2f", this->s.tiltTarget);
             // We now need to move the tilt to the position we requested.
-            this->moveToTiltTarget(this->s.tiltTarget, now);
+            this->tiltAfterStop(now);
           }
         }
       }
@@ -711,12 +731,13 @@ void ShadeBehaviour::onFrame(somfy_frame_t &frame, bool internal, uint32_t now) 
   //if(dir == 0 && this->settings.tiltType == tilt_types::tiltmotor && this->s.tiltDirection != 0) this->setTiltMovement(0, now);
   this->setMovement(dir, now);
 }
-void ShadeBehaviour::onGroupCommand(somfy_commands cmd, uint8_t repeat, uint32_t now) {
+void ShadeBehaviour::onGroupCommand(somfy_commands cmd, uint8_t repeat, uint32_t ticket, uint32_t now) {
   // The reason why we are processing all frames here is so
   // any linked remotes that may happen to be on the same ESPSomfy RTS
   // device can trigger the appropriate actions.
   if(this->shadeId == 255) return; 
   const uint32_t curTime = now;
+  const Heading before = this->heading();
   int8_t dir = 0;
   this->moveStart = this->tiltStart = curTime;
   this->startPos = this->s.currentPos;
@@ -775,6 +796,7 @@ void ShadeBehaviour::onGroupCommand(somfy_commands cmd, uint8_t repeat, uint32_t
         if(this->settings.tiltType == tilt_types::tiltonly) this->pinTiltOnlyLift();
         else this->p_target(this->s.currentPos);
         this->p_tiltTarget(this->s.currentTiltPos);
+        this->noteStop(before, ticket, now);
       }
       break;
     case somfy_commands::StepUp:
@@ -842,10 +864,12 @@ void ShadeBehaviour::onTxQueued(uint32_t ticket, uint32_t now) {
   // whether the shade was moving.  A reversal is simulated as soon as it is
   // queued even though the motor turns once it is on air.  See TxHold::mark
   // for which of several queued commands is held.
-  this->tx.hold.mark(ticket, this->s.direction != 0 || this->s.tiltDirection != 0, now);
+  this->tx.moveQueued(ticket, this->s.direction != 0 || this->s.tiltDirection != 0, now);
 }
 void ShadeBehaviour::onTxEvent(const somfy_tx_event_t &evt) {
-  const ShadeTxActions act = this->tx.onEvent(evt, this->s.direction != 0 || this->s.tiltDirection != 0);
+  // Not from the direction, which still has the movement a stop has just ended:
+  // the radio can drop the stop before the next tick().
+  const ShadeTxActions act = this->tx.onEvent(evt, !this->isAtTarget());
   if(act.startMovement) {
     // The motor starts now so the simulated movement does too.
     this->moveStart = this->tiltStart = act.startAt;
@@ -871,9 +895,16 @@ void ShadeBehaviour::onTxEvent(const somfy_tx_event_t &evt) {
     this->emitState();
   }
 }
+void ShadeBehaviour::tiltAfterStop(uint32_t now) {
+  if(this->moveToTiltTarget(this->s.tiltTarget, now)) return;
+  // The radio takes a stop when it refuses anything else.  The tilt then stays
+  // where it is: simulating it would end in a stop to a still motor.
+  this->p_tiltTarget(this->s.currentTiltPos);
+  this->settingTiltPos = false;
+}
 bool ShadeBehaviour::sendStop(int8_t dir, bool tilt, uint32_t now) {
   // Stops jump the radio queue so the motor stops as close to the target as it can.
-  if(const send_result_t sent = this->transmit(somfy_commands::My, this->remote.repeats, 0, 0, true, now)) {
+  if(const send_result_t sent = this->transmit(somfy_commands::My, this->remote.repeats, 0, 0, true, now, this->stopWait({dir, tilt}))) {
     this->tx.stopSent(sent.ticket, now, dir, tilt);
     return true;
   }
@@ -903,20 +934,18 @@ void ShadeBehaviour::pinTiltOnlyLift() {
 void ShadeBehaviour::runToLimit(int8_t dir, bool tilt, uint32_t since) {
   // The motor didn't get a stop at the target so it keeps going until its end
   // limit.  Carry on simulating that from where and when it should have stopped.
-  if(tilt) {
-    this->startTiltPos = this->s.currentTiltPos;
-    this->tiltStart = since;
-    this->settingTiltPos = false;
-    this->p_tiltTarget(limitTarget(dir));
-  }
-  else {
-    this->startPos = this->s.currentPos;
-    this->moveStart = since;
-    this->settingPos = false;
-    this->p_target(limitTarget(dir));
-  }
-  // The favorite can't be set where the shade won't stop.
-  this->settingMyPos = false;
+  this->startPos = this->s.currentPos;
+  this->startTiltPos = this->s.currentTiltPos;
+  this->moveStart = this->tiltStart = since;
+  const float limit = limitTarget(dir);
+  // An integrated tilt is one motor, which turns the slats to the end and then
+  // moves the lift.  Any other tilt stays where it is while the lift runs on.
+  const bool integrated = this->settings.tiltType == tilt_types::integrated;
+  if(integrated || !tilt) this->p_target(limit);
+  this->p_tiltTarget(integrated || tilt ? limit : this->s.currentTiltPos);
+  // Nothing is left to stop at: a My at the limit would send the motor to its
+  // favorite.  And the favorite can't be set where the shade won't stop.
+  this->settingPos = this->settingTiltPos = this->settingMyPos = false;
 }
 void ShadeBehaviour::applySensorMove(SensorMove move) {
   const SensorTargets t = sensorTargets(move, this->settings.tiltType, this->s.myPos, this->s.myTiltPos);
@@ -1060,6 +1089,13 @@ bool ShadeBehaviour::moveToMyPosition(uint8_t repeat, uint32_t now) {
   return true;
 }
 bool ShadeBehaviour::sendCommand(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint32_t now) {
+  const Heading before = this->heading();
+  const uint32_t sentBefore = this->sentCount;
+  const bool sent = this->runCommand(cmd, repeat, stepSize, now);
+  if(this->sentCount != sentBefore) this->noteStop(before, this->sentTicket, now);
+  return sent;
+}
+bool ShadeBehaviour::runCommand(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint32_t now) {
   ESP_LOGD(TAG, "Send command start");
   // This sendCommand function will always be called externally. sendCommand at the remote level
   // is expected to be called internally when the motor needs commanded.
@@ -1130,7 +1166,7 @@ bool ShadeBehaviour::sendCommand(somfy_commands cmd, uint8_t repeat, uint8_t ste
       return sent;
     }
     else {
-      if(!this->transmit(cmd, repeat, 0, 0, false, now).sent) return false;
+      if(!this->transmit(cmd, repeat, 0, 0, false, now, this->stopWait(this->heading())).sent) return false;
       if(this->settings.tiltType != tilt_types::tiltonly) this->p_target(this->s.currentPos);
       this->p_tiltTarget(this->s.currentTiltPos);
       this->pinTiltOnlyLift();
@@ -1151,6 +1187,13 @@ bool ShadeBehaviour::sendCommand(somfy_commands cmd, uint8_t repeat, uint8_t ste
 }
 uint8_t ShadeBehaviour::tiltRepeats() const { return this->settings.tiltType == tilt_types::tiltmotor ? TILT_REPEATS : this->remote.repeats; }
 bool ShadeBehaviour::sendTiltCommand(somfy_commands cmd, uint32_t now) {
+  const Heading before = this->heading();
+  const uint32_t sentBefore = this->sentCount;
+  const bool sent = this->runTiltCommand(cmd, now);
+  if(this->sentCount != sentBefore) this->noteStop(before, this->sentTicket, now);
+  return sent;
+}
+bool ShadeBehaviour::runTiltCommand(somfy_commands cmd, uint32_t now) {
   float target;
   if(cmd == somfy_commands::Up) target = 0.0f;
   else if(cmd == somfy_commands::Down) target = 100.0f;

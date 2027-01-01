@@ -403,6 +403,81 @@ static void test_flush_reports_every_drop_when_events_arent_collected() {
   }
   for(uint8_t i = 0; i < n; i++) TEST_ASSERT_EQUAL_UINT8(1, outcomes[i]);
 }
+/*********************************************************************
+ * Stops while the radio is set up again
+ ********************************************************************/
+static uint32_t submitStop(RadioScheduler &s, uint32_t remoteAddress, uint32_t now, uint16_t stopWaitMs) {
+  somfy_tx_job_t job = makeJob(remoteAddress, somfy_commands::My);
+  job.stopWaitMs = stopWaitMs;
+  return s.submit(job, true, 0, now);
+}
+static void test_a_stop_goes_out_once_the_radio_is_back() {
+  RadioScheduler s;
+  const uint32_t stop = submitStop(s, REMOTE_A, 1000, 500);
+  somfy_tx_job_t job;
+  uint32_t waitMs;
+  TEST_ASSERT_TRUE(s.next(1050, job, waitMs));
+  TEST_ASSERT_TRUE(s.mayStart(stop, 1050));
+  s.recovering(true);
+  s.recovering(false);
+  TEST_ASSERT_TRUE(s.mayStart(stop, 1500));
+  TEST_ASSERT_TRUE(s.start(stop, 1500));
+  s.ended(stop, true, 1700);
+  assertEvent(s, tx_event_t::started, stop);
+  assertEvent(s, tx_event_t::finished, stop);
+  assertNoEvents(s);
+}
+static void test_a_stop_held_up_too_long_is_dropped_with_what_follows() {
+  RadioScheduler s;
+  const uint32_t stop = submitStop(s, REMOTE_A, 1000, 500);
+  const uint32_t tilt = submit(s, REMOTE_A, 1000);
+  const uint32_t other = submit(s, REMOTE_B, 1000);
+  somfy_tx_job_t job;
+  uint32_t waitMs;
+  TEST_ASSERT_TRUE(s.next(1050, job, waitMs));
+  s.recovering(true);
+  s.recovering(false);
+  TEST_ASSERT_FALSE(s.mayStart(stop, 1501));
+  TEST_ASSERT_FALSE(s.start(stop, 1501));
+  assertEvent(s, tx_event_t::dropped, stop);
+  assertEvent(s, tx_event_t::dropped, tilt);
+  assertNoEvents(s);
+  TEST_ASSERT_EQUAL_UINT32(other, runNext(s, 1501));
+}
+static void test_stops_queued_before_and_during_a_recovery_are_held_up() {
+  RadioScheduler s;
+  const uint32_t before = submitStop(s, REMOTE_A, 0, 500);
+  s.recovering(true);
+  const uint32_t during = submitStop(s, REMOTE_B, 100, 500);
+  s.recovering(false);
+  const uint32_t after = submitStop(s, 0x333333, 150, 500);
+  // The last one only waits for the radio as it always did.
+  for(uint32_t t : {before, during, after}) TEST_ASSERT_EQUAL_UINT32(t, runNext(s, 5000));
+  assertEvent(s, tx_event_t::dropped, before);
+  assertEvent(s, tx_event_t::dropped, during);
+  assertEvent(s, tx_event_t::started, after);
+}
+static void test_only_a_recovery_makes_a_stop_too_late() {
+  // Behind other jobs on a working radio, and any job that is no stop.
+  RadioScheduler s;
+  const uint32_t stop = submitStop(s, REMOTE_A, 0, 500);
+  TEST_ASSERT_EQUAL_UINT32(stop, runNext(s, 9000));
+  assertEvent(s, tx_event_t::started, stop);
+  discardEvents(s);
+  const uint32_t up = submit(s, REMOTE_A, 0);
+  s.recovering(true);
+  s.recovering(false);
+  TEST_ASSERT_EQUAL_UINT32(up, runNext(s, 9000));
+  assertEvent(s, tx_event_t::started, up);
+}
+static void test_a_stop_waits_across_the_millis_wrap() {
+  RadioScheduler s;
+  const uint32_t stop = submitStop(s, REMOTE_A, 0xFFFFFF00u, 0x200);
+  s.recovering(true);
+  s.recovering(false);
+  TEST_ASSERT_EQUAL_UINT32(stop, runNext(s, 0x50));
+  assertEvent(s, tx_event_t::started, stop);
+}
 static void test_a_job_the_radio_cannot_send_is_dropped_and_the_next_goes_out() {
   RadioScheduler s;
   const uint32_t a = submit(s, REMOTE_A);
@@ -605,6 +680,11 @@ int main(int argc, char **argv) {
   RUN_TEST(test_every_job_gets_one_outcome_across_a_flush);
   RUN_TEST(test_no_outcome_is_lost_when_events_arent_collected);
   RUN_TEST(test_flush_reports_every_drop_when_events_arent_collected);
+  RUN_TEST(test_a_stop_goes_out_once_the_radio_is_back);
+  RUN_TEST(test_a_stop_held_up_too_long_is_dropped_with_what_follows);
+  RUN_TEST(test_stops_queued_before_and_during_a_recovery_are_held_up);
+  RUN_TEST(test_only_a_recovery_makes_a_stop_too_late);
+  RUN_TEST(test_a_stop_waits_across_the_millis_wrap);
   RUN_TEST(test_a_job_the_radio_cannot_send_is_dropped_and_the_next_goes_out);
   RUN_TEST(test_a_my_does_not_go_out_after_its_up_was_dropped);
   RUN_TEST(test_a_dropped_job_takes_those_of_remotes_with_the_same_shade);

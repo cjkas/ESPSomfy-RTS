@@ -54,7 +54,8 @@ bool SomfyGroup::sendCommand(somfy_commands cmd, uint8_t repeat, uint8_t stepSiz
   // is expected to be called internally when the motor needs commanded.
   if(this->bitLength == 0) this->bitLength = somfy.transceiver.config.type;
   // Leave the group and its shades alone if the radio didn't take the command.
-  if(!SomfyRemote::sendCommand(cmd, repeat, stepSize)) return false;
+  const send_result_t sent = this->sendCommandAfter(cmd, repeat, stepSize, 0);
+  if(!sent) return false;
 
   switch(cmd) {
     case somfy_commands::My:
@@ -75,7 +76,7 @@ bool SomfyGroup::sendCommand(somfy_commands cmd, uint8_t repeat, uint8_t stepSiz
       SomfyShade *shade = somfy.getShadeById(this->linkedShades[i]);
       if(shade) {
         ESP_LOGI(TAG, "[Group %u] processInternalCommand on shade %u cmd=%s", this->getGroupId(), shade->getShadeId(), translateSomfyCommand(cmd).c_str());
-        shade->processInternalCommand(cmd, repeat);
+        shade->processInternalCommand(cmd, repeat, sent.ticket);
         shade->emitCommand(cmd, "group", this->getRemoteAddress());
       }
     }

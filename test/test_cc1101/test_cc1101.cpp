@@ -168,12 +168,43 @@ static void test_every_power_and_band_reads_back() {
     }
   }
 }
+static void test_the_power_of_each_band() {
+  // PATABLE[1], the power of "on", in the four bands the driver has.  Written
+  // out here: the readback only compares with what the driver sent.
+  const struct { float mhz; uint8_t m30, m10, p0, p5, p10, p12; } bands[] = {
+    { 315.0f,  0x12, 0x34, 0x51, 0x85, 0xC2, 0xC2 },
+    { 433.42f, 0x12, 0x34, 0x60, 0x84, 0xC0, 0xC0 },
+    { 868.3f,  0x03, 0x26, 0x50, 0x86, 0xC5, 0xC0 },
+    { 915.0f,  0x03, 0x27, 0x8E, 0x84, 0xC3, 0xC0 }
+  };
+  for(const auto &b : bands) {
+    const struct { int8_t power; uint8_t pa; } powers[] = { { -30, b.m30 }, { -10, b.m10 }, { 0, b.p0 }, { 5, b.p5 }, { 10, b.p10 }, { 12, b.p12 } };
+    for(const auto &p : powers) {
+      const std::string at = std::to_string(b.mhz) + " MHz, " + std::to_string(p.power) + " dBm";
+      putChip();
+      writeRadioSettings(b.mhz, 99.97f, 47.60f, p.power);
+      TEST_ASSERT_EQUAL_HEX8_MESSAGE(p.pa, chip.pa[1], at.c_str());
+      // And "off" is no carrier.
+      TEST_ASSERT_EQUAL_HEX8_MESSAGE(0, chip.pa[0], at.c_str());
+    }
+  }
+}
 static void test_every_bandwidth_and_deviation_reads_back() {
   for(float bw = 58.03f; bw <= 812.5f; bw += 7.0f) {
     for(float dev : {1.58f, 47.60f, 380.85f}) {
       putChip();
       writeRadioSettings(MHZ, bw, dev, 10);
       TEST_ASSERT_EQUAL(radio_fault_t::none, setupFault(MHZ));
+      // What the two registers mean by the datasheet (26 MHz crystal).  The chip
+      // has 16 bandwidths, up to a quarter apart, and the driver takes a near one.
+      const uint8_t m4 = chip.reg[CC1101_MDMCFG4], d = chip.reg[CC1101_DEVIATN];
+      const float gotBw = 26000.0f / (8 * (4 + ((m4 >> 4) & 3)) * (1 << (m4 >> 6)));
+      const float gotDev = 26000.0f / 131072 * (8 + (d & 7)) * (1 << ((d >> 4) & 7));
+      const std::string at = std::to_string(bw) + " kHz, deviation " + std::to_string(dev);
+      TEST_ASSERT_FLOAT_WITHIN_MESSAGE(bw * 0.18f, bw, gotBw, at.c_str());
+      TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.25f, dev, gotDev, at.c_str());
+      // The data rate shares the bandwidth's register and is left alone.
+      TEST_ASSERT_EQUAL_HEX8_MESSAGE(0x07, m4 & 0x0F, at.c_str());
     }
   }
 }
@@ -234,6 +265,7 @@ int main(int, char **) {
   RUN_TEST(test_a_setup_reads_back_as_written);
   RUN_TEST(test_nothing_ends_a_transmission_on_its_own);
   RUN_TEST(test_every_power_and_band_reads_back);
+  RUN_TEST(test_the_power_of_each_band);
   RUN_TEST(test_every_bandwidth_and_deviation_reads_back);
   RUN_TEST(test_every_frequency_that_can_be_set_reads_back);
   RUN_TEST(test_a_reset_after_the_setup_is_found);

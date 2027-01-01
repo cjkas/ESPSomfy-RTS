@@ -30,14 +30,14 @@ bool SomfyRemote::sendSensorCommand(int8_t isWindy, int8_t isSunny, uint8_t repe
   ESP_LOGD(TAG, "CMD:%s ADDR:%d RCODE:%d REPEAT:%d",
       translateSomfyCommand(frame.cmd).c_str(),
       frame.remoteAddress, frame.rollingCode, repeat);
-  if(!somfy.sendFrame(frame, repeat)) return false;
+  if(!somfy.sendFrame(frame, repeat, somfy.shadesHearing(frame.remoteAddress))) return false;
   this->lastFrame = frame;
   somfy.processFrame(this->lastFrame, true);
   return true;
 }
 bool SomfyRemote::sendCommand(somfy_commands cmd) { return this->sendCommand(cmd, this->repeats); }
 bool SomfyRemote::sendCommand(somfy_commands cmd, uint8_t repeat, uint8_t stepSize) { return this->sendCommandAfter(cmd, repeat, stepSize, 0).sent; }
-send_result_t SomfyRemote::sendCommandAfter(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint16_t delayMs, bool priority, bool hearsItself) {
+send_result_t SomfyRemote::sendCommandAfter(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint16_t delayMs, bool priority, bool hearsItself, uint16_t stopWaitMs) {
   // Build the frame aside and only take the rolling code once the frame is
   // queued so a dropped command leaves the remote untouched.
   somfy_frame_t frame = this->lastFrame;
@@ -79,7 +79,7 @@ send_result_t SomfyRemote::sendCommandAfter(somfy_commands cmd, uint8_t repeat, 
         translateSomfyCommand(frame.cmd).c_str(),
         frame.remoteAddress, frame.rollingCode, repeat);
     // Only simulate the command if it is actually going on air.
-    result.ticket = somfy.sendFrame(frame, repeat, delayMs, priority);
+    result.ticket = somfy.sendFrame(frame, repeat, somfy.shadesHearing(frame.remoteAddress), delayMs, priority, stopWaitMs);
     if(result.ticket == 0) return result;
   }
   result.sent = true;

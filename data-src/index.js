@@ -3740,41 +3740,33 @@ class Somfy {
         });
         let btnPairToGroup = div.querySelector('#btnPairToGroup');
         let prompt = null;
-        let refused = false;
-        let fnRepeatProgCommand = (err) => {
-            if (this.btnTimer) {
-                clearTimeout(this.btnTimer);
-                this.btnTimer = null;
-            }
-            if (err) {
-                // Nothing to confirm: the error takes the prompt's place.
-                refused = true;
-                if (prompt) prompt.remove();
-                this.commandErrors.report(err);
-                return;
-            }
-            // The reply names no group, so the repeat does.
-            if (mouseDown) somfy.sendGroupRepeat(groupId, 'prog', null, fnRepeatProgCommand);
-        }
-        btnPairToGroup.addEventListener('mousedown', (evt) => {
-            mouseDown = true;
-            refused = false;
-            somfy.sendGroupCommand(groupId, 'prog', null, fnRepeatProgCommand);
-        });
-        btnPairToGroup.addEventListener('mouseup', (evt) => {
-            mouseDown = false;
-            if (refused) return;
-            let obj = ui.fromElement(div);
-            prompt = ui.promptMessage('Confirm Motor Response', () => {
-                sendEdit('linkToGroup', { groupId: groupId, shadeId: obj.shadeId }, editTarget('group', () => groupId), (err, group) => {
-                    if (err) ui.serviceError(err);
-                    else if (group) somfy.setLinkedShadesList(group);
+        let sending = false;
+        // One Prog for each press, however long the button or key is held: it
+        // reaches every motor already in the group, and a second one could open
+        // their memory.  A click is one press with a mouse or a finger alike.
+        btnPairToGroup.addEventListener('click', (evt) => {
+            if (sending || (prompt && prompt.isConnected)) return;
+            sending = true;
+            somfy.sendGroupCommand(groupId, 'prog', null, (err) => {
+                sending = false;
+                // Refused, so there is no jog to ask about.
+                if (err) {
+                    this.commandErrors.report(err);
+                    return;
+                }
+                // Cancelled meanwhile.
+                if (!div.querySelector('#divLinkGroup')) return;
+                let obj = ui.fromElement(div);
+                prompt = ui.promptMessage('Confirm Motor Response', () => {
+                    sendEdit('linkToGroup', { groupId: groupId, shadeId: obj.shadeId }, editTarget('group', () => groupId), (err, group) => {
+                        if (err) ui.serviceError(err);
+                        else if (group) somfy.setLinkedShadesList(group);
+                    });
+                    prompt.remove();
+                    div.remove();
                 });
-                prompt.remove();
-                div.remove();
+                prompt.querySelector('.sub-message').innerHTML = `<hr></hr><p>Did the shade jog?  If the shade jogged press the YES button and your shade will be linked to the group.  If it did not press the NO button and try again.</p></p><p>Once the shade has jogged the shade will be added to the group and this process will be finished.</p>`;
             });
-            prompt.querySelector('.sub-message').innerHTML = `<hr></hr><p>Did the shade jog?  If the shade jogged press the YES button and your shade will be linked to the group.  If it did not press the NO button and try again.</p></p><p>Once the shade has jogged the shade will be added to the group and this process will be finished.</p>`;
-
         });
         sendOp('groupOptions', { groupId: groupId }, (err, reply) => {
             if (err) {

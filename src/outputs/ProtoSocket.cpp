@@ -198,12 +198,14 @@ static void queueShadeOp(AsyncWebSocketClient *client, const proto_message_t &re
 }
 // A frame as a remote that isn't one of the shades.  It touches nothing of the
 // shade model and the radio takes jobs from any task, so it goes from here.
+// Which shades hear it is in the shade model, which only loop() may read (ADR
+// 0002), so the radio isn't told.  It still goes by the address.
 static void sendRemoteCommand(AsyncWebSocketClient *client, const proto_message_t &req, JsonObjectConst d) {
   somfy_frame_t frame;
   uint8_t repeats;
   const char *bad = parseRemoteCommandOp(d, frame, repeats);
   if(bad) { replyError(client, req.id, proto_error_t::badRequest, bad); return; }
-  if(!somfy.sendFrame(frame, repeats)) {
+  if(!somfy.sendFrame(frame, repeats, 0)) {
     const char *why = somfy.transceiver.refusalText();
     replyError(client, req.id, proto_error_t::radioUnavailable, why ? why : PROTO_RADIO_REFUSED);
     return;

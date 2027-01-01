@@ -832,6 +832,7 @@ void transceiver_config_t::apply() {
     }
     radio._lastRecovery = millis();
     radio._recoveryAsked = false;
+    radio._recoveryFailed = !radioSends(BoardProfile::integratedRadio, fault);
     radio.setFault(fault);
     if(fault == radio_fault_t::none) ESP_LOGI(TAG, "Successfully set up the radio");
     pref.begin("CC1101");
@@ -843,20 +844,30 @@ void transceiver_config_t::apply() {
 radio_fault_t Transceiver::recover() {
   this->_lastRecovery = millis();
   this->_recoveryAsked = false;
+  {
+    TxQueueLock qlock;
+    this->sched.recovering(true);
+  }
   // Trying to transmit puts nothing on air: the TX pin is low, which is no
   // carrier.
   const radio_fault_t fault = radioRecover(BoardProfile::integratedRadio, this->fault(),
     [this]() { return this->setupRadio(); }, []() { delay(RADIO_SETUP_PAUSE_MS); },
     [this]() { return this->beginTransmit(); },
     [this]() { ELECHOUSE_cc1101.setSidle(); return this->startReceive(); });
+  this->_recoveryFailed = !radioSends(BoardProfile::integratedRadio, fault);
   this->setFault(fault);
+  TxQueueLock qlock;
+  this->sched.recovering(false);
   return fault;
 }
 bool Transceiver::mayTransmit() const {
   return radioMayTransmit(BoardProfile::integratedRadio, this->config.enabled, this->_sends);
 }
 uint32_t Transceiver::recoveryWait() {
-  return radioRecoveryWait(this->fault(), this->_recoveryAsked, millis() - this->_lastRecovery);
+  // Read before the clock: a save may set the radio up in between, and the time
+  // since then must not come out negative.
+  const uint32_t last = this->_lastRecovery;
+  return radioRecoveryWait(this->fault(), this->_recoveryAsked, millis() - last);
 }
 void Transceiver::recoverIdle() {
   RadioLock lock;
@@ -971,9 +982,10 @@ uint32_t Transceiver::submitTx(somfy_tx_job_t &job, bool priority, uint16_t dela
   }
   // Read published readiness without waiting behind a transmission. A queued
   // job checks it again under the radio lock immediately before sending.
-  // Refusing here keeps the rolling code for a command that can't go out.
-  if(!this->mayTransmit()) {
-    const radio_fault_t fault = this->fault();
+  // Refusing here keeps the rolling code for a command that can't go out.  A
+  // stop may wait for the radio instead.
+  const radio_fault_t fault = this->fault();
+  if(!radioTakesJob(BoardProfile::integratedRadio, this->config.enabled, this->_sends, fault, job.stopWaitMs != 0, this->_recoveryFailed)) {
     ESP_LOGW(TAG, "Radio TX refused: %s", fault == radio_fault_t::none ? "the radio is off" : radioFaultText(fault, BoardProfile::integratedRadio));
     // See about getting it back for the next one.
     if(radioFaultRecoverable(fault)) {
@@ -1052,9 +1064,10 @@ void Transceiver::runJob(somfy_tx_job_t &job) {
     RadioLock lock;
     bool start;
     {
-      // The queue may have been flushed while we waited.
+      // The queue may have been flushed while we waited, or a stop have waited
+      // too long to set the radio up for it.
       TxQueueLock qlock;
-      start = this->sched.keepSending(job.ticket);
+      start = this->sched.mayStart(job.ticket, millis());
     }
     // Before the job counts as started, so a radio that doesn't transmit drops
     // it and its shade stays where it is.
@@ -1062,7 +1075,7 @@ void Transceiver::runJob(somfy_tx_job_t &job) {
     {
       TxQueueLock qlock;
       if(start && !ready) this->sched.drop(job.ticket, millis());
-      // Drops it when it was flushed.
+      // Drops it when it was flushed, or is a stop that is too late.
       else start = this->sched.start(job.ticket, millis());
     }
     if(!ready) {
@@ -1077,10 +1090,12 @@ void Transceiver::runJob(somfy_tx_job_t &job) {
     if(fault == radio_fault_t::none) this->endTransmit();
     else this->transmitFailed(job, fault);
     if(!start) return;
-    // It ended as far as the shades go, whatever the radio did: the motor may
-    // have heard the first frames.  For the same reason it isn't sent again.
+    // One the radio stopped during counts as cut short.  The shades keep the
+    // move they started, since the motor may have heard the first frames, and
+    // for the same reason it isn't sent again.  A favorite isn't kept: it takes
+    // the whole long press.
     TxQueueLock qlock;
-    this->sched.ended(job.ticket, complete, millis());
+    this->sched.ended(job.ticket, radioJobComplete(complete, fault), millis());
   }
   // Give the motors a full frame beat between separate transmissions.
   vTaskDelay(pdMS_TO_TICKS(TX_QUEUE_DELAY));
@@ -1132,8 +1147,14 @@ bool Transceiver::prepareTransmit() {
   // A radio that only didn't receive keeps that fault until it does.
   if(fault == radio_fault_t::none) return true;
   this->disableReceive();
+  this->_recoveryFailed = true;
   this->setFault(fault);
   return false;
+}
+void Transceiver::leaveTransmit() {
+  ELECHOUSE_cc1101.setSidle();
+  // Where RX is on the same pin, the CC1101 may drive it again.
+  if(this->config.TXPin == this->config.RXPin) pinMode(this->config.TXPin, INPUT);
 }
 radio_fault_t Transceiver::beginTransmit() {
   this->disableReceive();
@@ -1158,22 +1179,21 @@ radio_fault_t Transceiver::beginTransmit() {
   if(radioIsTransmitting(state)) return radio_fault_t::none;
   if(this->_sends) ESP_LOGW(TAG, "CC1101 MARCSTATE=0x%02X, not TX", state);
   const bool answers = !ELECHOUSE_cc1101.failed();
-  ELECHOUSE_cc1101.setSidle();
-  if(this->config.TXPin == this->config.RXPin) pinMode(this->config.TXPin, INPUT);
+  this->leaveTransmit();
   return answers ? radio_fault_t::transmit : radio_fault_t::not_responding;
 }
 radio_fault_t Transceiver::sentFault() {
   // A disabled generic radio sent nothing and is left alone.
   if(!this->_sends) return radio_fault_t::none;
+  uint8_t state = 0;
   return radioSentFault(
-    []() {
+    [&state]() {
       ELECHOUSE_cc1101.clearFailed();
-      const uint8_t state = readMarcState();
-      if(!ELECHOUSE_cc1101.failed() && radioIsTransmitting(state)) return true;
-      ESP_LOGW(TAG, "CC1101 MARCSTATE=0x%02X after sending, not TX", state);
-      return false;
+      state = readMarcState();
+      return !ELECHOUSE_cc1101.failed() && radioIsTransmitting(state);
     },
-    [this]() {
+    [this, &state]() {
+      ESP_LOGW(TAG, "CC1101 MARCSTATE=0x%02X after sending, not TX", state);
       const radio_readings_t r = readRadio();
       logReadings(r, this->config.frequency);
       return radioSetupFault(!ELECHOUSE_cc1101.failed(), r, this->config.frequency, BoardProfile::integratedRadio);
@@ -1182,9 +1202,7 @@ radio_fault_t Transceiver::sentFault() {
 void Transceiver::transmitFailed(const somfy_tx_job_t &job, radio_fault_t fault) {
   ESP_LOGE(TAG, "The radio stopped while it sent %s: it may not have been heard",
     job.repeater ? "a repeated frame" : translateSomfyCommand(job.frame.cmd).c_str());
-  ELECHOUSE_cc1101.setSidle();
-  // The CC1101 may drive a shared pin again.
-  if(this->config.TXPin == this->config.RXPin) pinMode(this->config.TXPin, INPUT);
+  this->leaveTransmit();
   this->setFault(fault);
   // The next job sets the radio up first, or the radio task does when none is
   // waiting.

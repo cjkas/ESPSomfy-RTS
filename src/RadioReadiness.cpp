@@ -16,10 +16,6 @@ bool radioSettingsKept(const radio_readings_t &r, float requestedMHz) {
 
 static bool isCC1101(const radio_readings_t &r) { return r.partnum == 0 && r.version != 0 && r.version != 0xFF; }
 
-bool radioRegistersReady(const radio_readings_t &r, float requestedMHz) {
-  return isCC1101(r) && radioSettingsKept(r, requestedMHz);
-}
-
 const char *radioFaultText(radio_fault_t fault, bool integratedRadio) {
   switch(fault) {
     case radio_fault_t::pins: return "The radio is on a pin this chip can't use: pick another pin";
@@ -62,6 +58,8 @@ uint32_t radioRecoveryWait(radio_fault_t fault, bool asked, uint32_t sinceLast) 
   return sinceLast >= interval ? 0 : interval - sinceLast;
 }
 
+bool radioJobComplete(bool allSent, radio_fault_t sentFault) { return allSent && sentFault == radio_fault_t::none; }
+
 bool radioIsTransmitting(uint8_t marcstate) { return (marcstate & 0x1F) == RADIO_MARCSTATE_TX; }
 
 rx_outcome_t radioRxOutcome(uint8_t marcstate, uint8_t attempt, uint8_t maxAttempts) {
@@ -81,6 +79,10 @@ radio_init_step_t radioInitStep(bool lastCompleted, uint8_t hangs, uint8_t maxTr
 
 bool radioMayTransmit(bool integratedRadio, bool enabled, bool sends) {
   return sends || (!integratedRadio && !enabled);
+}
+bool radioTakesJob(bool integratedRadio, bool enabled, bool sends, radio_fault_t fault, bool stop, bool recoveryFailed) {
+  if(radioMayTransmit(integratedRadio, enabled, sends)) return true;
+  return stop && enabled && !recoveryFailed && radioFaultRecoverable(fault);
 }
 
 const char *radioRefusalReason(bool enabled, radio_fault_t fault, bool integratedRadio) {

@@ -32,6 +32,7 @@ uint32_t RadioScheduler::submit(somfy_tx_job_t &job, bool priority, uint16_t del
   job.front = priority && !job.repeater && !this->waitingFor(job.frame.remoteAddress);
   job.queuedAt = now;
   job.delayMs = delayMs;
+  job.heldUp = this->inRecovery;
   // Front jobs go out in the order they came, ahead of the back.
   uint8_t at = this->count;
   if(job.front) {
@@ -86,12 +87,28 @@ bool RadioScheduler::next(uint32_t now, somfy_tx_job_t &job, uint32_t &waitMs) {
   this->takenJob = job;
   return true;
 }
+void RadioScheduler::recovering(bool on) {
+  this->inRecovery = on;
+  if(!on) return;
+  for(uint8_t i = 0; i < this->count; i++) this->jobs[i].heldUp = true;
+  this->takenJob.heldUp = true;
+}
+bool RadioScheduler::tooLate(const somfy_tx_job_t &job, uint32_t now) const {
+  return job.heldUp && job.stopWaitMs != 0 && now - job.queuedAt > job.stopWaitMs;
+}
+bool RadioScheduler::mayStart(uint32_t ticket, uint32_t now) const {
+  return this->keepSending(ticket) && !this->tooLate(this->takenJob, now);
+}
 bool RadioScheduler::start(uint32_t ticket, uint32_t now) {
   if(ticket == 0 || ticket != this->taken) return false;
   if(this->takenFlushed) {
     // Flushed after the radio task took it.
     this->post(tx_event_t::dropped, this->takenJob, now);
     this->taken = 0;
+    return false;
+  }
+  if(this->tooLate(this->takenJob, now)) {
+    this->drop(ticket, now);
     return false;
   }
   this->post(tx_event_t::started, this->takenJob, now);
