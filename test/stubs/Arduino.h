@@ -68,9 +68,15 @@ struct StubSerial {
 };
 inline StubSerial Serial;
 
-// Tests that measure time set this.
+// Tests that measure time set this, and stubMicrosStep for code that waits for
+// time to pass.
 inline unsigned long stubMicros = 0;
-inline unsigned long micros() { return stubMicros; }
+inline unsigned long stubMicrosStep = 0;
+inline unsigned long micros() { return stubMicros += stubMicrosStep; }
+#define bitRead(value, bit) (((value) >> (bit)) & 0x01)
+inline long map(long x, long inMin, long inMax, long outMin, long outMax) {
+  return (x - inMin) * (outMax - outMin) / (inMax - inMin) + outMin;
+}
 inline bool getLocalTime(struct tm *info, uint32_t ms = 5000) {
   (void)ms;
   time_t now = time(nullptr);

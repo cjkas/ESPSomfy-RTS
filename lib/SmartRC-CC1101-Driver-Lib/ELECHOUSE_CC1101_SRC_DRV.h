@@ -114,7 +114,9 @@ cc1101 Driver for RC Switch. Mod by Little Satan. With permission to modify and 
 class ELECHOUSE_CC1101
 {
 private:
-  void SpiStart(void);
+  bool SpiStart(void);
+  bool SpiSelect(void);
+  void SpiFail(void);
   void SpiEnd(void);
   void GDO_Set (void);
   void GDO0_Set (void);
@@ -128,6 +130,11 @@ private:
   void Split_MDMCFG2(void);
   void Split_MDMCFG4(void);
 public:
+  // ESPSomfy-RTS: whether the chip stopped answering (MISO stayed high for
+  // 10 ms, or the SPI didn't start) since clearFailed().  Until then every
+  // access is skipped and reads return 0.
+  bool failed(void);
+  void clearFailed(void);
   void Init(void);
   byte SpiReadStatus(byte addr);
   void setSpiPin(byte sck, byte miso, byte mosi, byte ss);
