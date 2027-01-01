@@ -1,5 +1,8 @@
 #include <unity.h>
 #include <cmath>
+#include <cstring>
+#include <set>
+#include <string>
 #include "RadioReadiness.h"
 
 void setUp() {}
@@ -108,43 +111,121 @@ static void test_receive_retry_fails_after_the_second_try() {
 }
 
 static void test_refusal_text_for_a_disabled_radio() {
-  TEST_ASSERT_EQUAL_STRING("The radio is disabled", radioRefusalReason(false, false));
-  TEST_ASSERT_EQUAL_STRING("The radio is disabled", radioRefusalReason(false, true));
+  TEST_ASSERT_EQUAL_STRING("The radio is disabled", radioRefusalReason(false, radio_fault_t::none));
+  TEST_ASSERT_EQUAL_STRING("The radio is disabled", radioRefusalReason(false, radio_fault_t::not_responding));
 }
-static void test_refusal_text_for_a_radio_that_did_not_respond() {
-  TEST_ASSERT_EQUAL_STRING("The radio did not respond", radioRefusalReason(true, false));
+static void test_refusal_text_says_what_the_fault_is() {
+  TEST_ASSERT_EQUAL_STRING(radioFaultText(radio_fault_t::not_responding), radioRefusalReason(true, radio_fault_t::not_responding));
 }
 static void test_a_working_radio_is_not_refused() {
-  TEST_ASSERT_NULL(radioRefusalReason(true, true));
-}
-static void test_a_generic_radio_is_refused_only_when_disabled() {
-  // A generic radio is available exactly when enabled.
-  TEST_ASSERT_NULL(radioRefusalReason(true, true));
-  TEST_ASSERT_EQUAL_STRING("The radio is disabled", radioRefusalReason(false, false));
+  TEST_ASSERT_NULL(radioRefusalReason(true, radio_fault_t::none));
 }
 
-static void test_repeater_frame_is_dropped_while_the_integrated_radio_is_unavailable() {
-  TEST_ASSERT_TRUE(repeaterFrameDropped(false, true, false));
+static void test_repeater_frame_is_kept_while_the_radio_takes_jobs() {
+  TEST_ASSERT_FALSE(repeaterFrameDropped(false, true));
 }
-static void test_repeater_frame_is_kept_for_a_ready_radio() {
-  TEST_ASSERT_FALSE(repeaterFrameDropped(false, true, true));
-  TEST_ASSERT_FALSE(repeaterFrameDropped(false, false, true));
-}
-static void test_repeater_frame_is_dropped_while_tx_is_suspended() {
-  TEST_ASSERT_TRUE(repeaterFrameDropped(true, true, true));
-  TEST_ASSERT_TRUE(repeaterFrameDropped(true, false, true));
-}
-static void test_a_generic_radio_never_drops_a_repeat_for_availability() {
-  TEST_ASSERT_FALSE(repeaterFrameDropped(false, false, false));
+static void test_repeater_frame_is_dropped_otherwise() {
+  TEST_ASSERT_TRUE(repeaterFrameDropped(false, false));
+  TEST_ASSERT_TRUE(repeaterFrameDropped(true, true));
+  TEST_ASSERT_TRUE(repeaterFrameDropped(true, false));
 }
 
-static void test_a_generic_radio_may_always_queue_and_send() {
-  TEST_ASSERT_TRUE(radioMayTransmit(false, false));
-  TEST_ASSERT_TRUE(radioMayTransmit(false, true));
+static void test_every_radio_transmits_only_when_available() {
+  TEST_ASSERT_TRUE(radioMayTransmit(true, true, true));
+  TEST_ASSERT_TRUE(radioMayTransmit(false, true, true));
+  TEST_ASSERT_FALSE(radioMayTransmit(true, true, false));
+  TEST_ASSERT_FALSE(radioMayTransmit(false, true, false));
 }
-static void test_the_integrated_radio_transmits_only_when_ready() {
-  TEST_ASSERT_TRUE(radioMayTransmit(true, true));
-  TEST_ASSERT_FALSE(radioMayTransmit(true, false));
+static void test_a_disabled_generic_radio_still_simulates() {
+  TEST_ASSERT_TRUE(radioMayTransmit(false, false, false));
+  TEST_ASSERT_FALSE(radioMayTransmit(true, false, false));
+}
+
+static const radio_fault_t FAULTS[] = {
+  radio_fault_t::pins, radio_fault_t::frequency, radio_fault_t::not_responding, radio_fault_t::settings,
+  radio_fault_t::receive, radio_fault_t::transmit, radio_fault_t::hung
+};
+static void test_every_fault_has_its_own_text() {
+  TEST_ASSERT_EQUAL_STRING("", radioFaultText(radio_fault_t::none));
+  std::set<std::string> texts;
+  for(radio_fault_t f : FAULTS) {
+    TEST_ASSERT_TRUE(strlen(radioFaultText(f)) > 0);
+    TEST_ASSERT_TRUE(texts.insert(radioFaultText(f)).second);
+  }
+}
+static void test_setup_of_a_healthy_radio_has_no_fault() {
+  TEST_ASSERT_EQUAL(radio_fault_t::none, radioSetupFault(true, healthy(), MHZ, true));
+  TEST_ASSERT_EQUAL(radio_fault_t::none, radioSetupFault(true, healthy(), MHZ, false));
+}
+static void test_a_clone_is_fine_as_a_generic_radio_only() {
+  radio_readings_t r = healthy();
+  r.partnum = 0x80;
+  r.version = 0;
+  TEST_ASSERT_EQUAL(radio_fault_t::none, radioSetupFault(true, r, MHZ, false));
+  TEST_ASSERT_EQUAL(radio_fault_t::not_responding, radioSetupFault(true, r, MHZ, true));
+}
+static void test_a_radio_that_does_not_answer() {
+  // Timed out.
+  TEST_ASSERT_EQUAL(radio_fault_t::not_responding, radioSetupFault(false, healthy(), MHZ, false));
+  // MISO stuck low or high, so nothing timed out.
+  radio_readings_t r;
+  TEST_ASSERT_EQUAL(radio_fault_t::not_responding, radioSetupFault(true, r, MHZ, false));
+  r.partnum = r.version = r.iocfg0 = r.iocfg2 = r.pktctrl0 = r.mdmcfg2 = 0xFF;
+  r.freqWord = 0xFFFFFF;
+  TEST_ASSERT_EQUAL(radio_fault_t::not_responding, radioSetupFault(true, r, MHZ, false));
+}
+static void test_a_radio_back_at_its_reset_values_lost_its_settings() {
+  radio_readings_t r;
+  r.version = 0x14;
+  r.iocfg0 = 0x3F;
+  r.iocfg2 = 0x29;
+  r.pktctrl0 = 0x45;
+  r.mdmcfg2 = 0x02;
+  r.freqWord = 0x1EC4EC;
+  TEST_ASSERT_EQUAL(radio_fault_t::settings, radioSetupFault(true, r, MHZ, false));
+}
+// The words the driver's setMHZ() writes, the same float arithmetic.
+static uint32_t driverFreqWord(float mhz) {
+  uint8_t freq2 = 0, freq1 = 0, freq0 = 0;
+  for(;;) {
+    if(mhz >= 26) { mhz -= 26; freq2++; }
+    else if(mhz >= 0.1015625) { mhz -= 0.1015625; freq1++; }
+    else if(mhz >= 0.00039675) { mhz -= 0.00039675; freq0++; }
+    else break;
+  }
+  return ((uint32_t)freq2 << 16) | ((uint32_t)freq1 << 8) | freq0;
+}
+static void test_every_frequency_that_can_be_set_reads_back() {
+  radio_readings_t r = healthy();
+  // 300-928 MHz is what a save takes; the web UI offers 433.000-434.399.
+  for(int khz = 300000; khz <= 928000; khz++) {
+    const float mhz = khz / 1000.0f;
+    r.freqWord = driverFreqWord(mhz);
+    if(radioSetupFault(true, r, mhz, false) != radio_fault_t::none) TEST_FAIL_MESSAGE(std::to_string(mhz).c_str());
+  }
+}
+static void test_only_faults_of_the_chip_are_recovered() {
+  for(radio_fault_t f : { radio_fault_t::not_responding, radio_fault_t::settings, radio_fault_t::receive, radio_fault_t::transmit })
+    TEST_ASSERT_TRUE(radioFaultRecoverable(f));
+  for(radio_fault_t f : { radio_fault_t::none, radio_fault_t::pins, radio_fault_t::frequency, radio_fault_t::hung }) {
+    TEST_ASSERT_FALSE(radioFaultRecoverable(f));
+    TEST_ASSERT_EQUAL_UINT32(RADIO_RECOVERY_NEVER, radioRecoveryWait(f, true, 0xFFFFFFF0u));
+  }
+}
+static void test_recovery_is_tried_at_intervals_and_sooner_when_asked() {
+  const radio_fault_t f = radio_fault_t::not_responding;
+  TEST_ASSERT_EQUAL_UINT32(RADIO_RECOVERY_MS, radioRecoveryWait(f, false, 0));
+  TEST_ASSERT_EQUAL_UINT32(1, radioRecoveryWait(f, false, RADIO_RECOVERY_MS - 1));
+  TEST_ASSERT_EQUAL_UINT32(0, radioRecoveryWait(f, false, RADIO_RECOVERY_MS));
+  TEST_ASSERT_EQUAL_UINT32(RADIO_RECOVERY_ASKED_MS, radioRecoveryWait(f, true, 0));
+  TEST_ASSERT_EQUAL_UINT32(0, radioRecoveryWait(f, true, RADIO_RECOVERY_ASKED_MS));
+}
+static void test_only_the_tx_state_is_transmitting() {
+  TEST_ASSERT_TRUE(radioIsTransmitting(RADIO_MARCSTATE_TX));
+  TEST_ASSERT_TRUE(radioIsTransmitting(0xE0 | RADIO_MARCSTATE_TX));
+  TEST_ASSERT_FALSE(radioIsTransmitting(RADIO_MARCSTATE_RX));
+  TEST_ASSERT_FALSE(radioIsTransmitting(0x16)); // TXFIFO_UNDERFLOW
+  TEST_ASSERT_FALSE(radioIsTransmitting(0));
 }
 
 // As on the ESP32-C3: GPIO0-21, with 12-17 holding the flash.
@@ -323,16 +404,6 @@ int main(int, char **) {
   RUN_TEST(test_the_firmware_retries_receive_once);
   RUN_TEST(test_receive_retry_succeeds_on_the_second_try);
   RUN_TEST(test_receive_retry_fails_after_the_second_try);
-  RUN_TEST(test_refusal_text_for_a_disabled_radio);
-  RUN_TEST(test_refusal_text_for_a_radio_that_did_not_respond);
-  RUN_TEST(test_a_working_radio_is_not_refused);
-  RUN_TEST(test_a_generic_radio_is_refused_only_when_disabled);
-  RUN_TEST(test_repeater_frame_is_dropped_while_the_integrated_radio_is_unavailable);
-  RUN_TEST(test_repeater_frame_is_kept_for_a_ready_radio);
-  RUN_TEST(test_repeater_frame_is_dropped_while_tx_is_suspended);
-  RUN_TEST(test_a_generic_radio_never_drops_a_repeat_for_availability);
-  RUN_TEST(test_a_generic_radio_may_always_queue_and_send);
-  RUN_TEST(test_the_integrated_radio_transmits_only_when_ready);
   RUN_TEST(test_usable_pins_have_no_problem);
   RUN_TEST(test_an_esp32_backup_is_refused_on_a_c3);
   RUN_TEST(test_a_flash_pin_is_refused);
@@ -349,5 +420,21 @@ int main(int, char **) {
   RUN_TEST(test_a_radio_given_up_stays_off_until_saved);
   RUN_TEST(test_the_hang_count_stops_at_the_tries);
   RUN_TEST(test_one_try_gives_up_on_the_first_hang);
+  RUN_TEST(test_refusal_text_for_a_disabled_radio);
+  RUN_TEST(test_refusal_text_says_what_the_fault_is);
+  RUN_TEST(test_a_working_radio_is_not_refused);
+  RUN_TEST(test_repeater_frame_is_kept_while_the_radio_takes_jobs);
+  RUN_TEST(test_repeater_frame_is_dropped_otherwise);
+  RUN_TEST(test_every_radio_transmits_only_when_available);
+  RUN_TEST(test_a_disabled_generic_radio_still_simulates);
+  RUN_TEST(test_every_fault_has_its_own_text);
+  RUN_TEST(test_setup_of_a_healthy_radio_has_no_fault);
+  RUN_TEST(test_a_clone_is_fine_as_a_generic_radio_only);
+  RUN_TEST(test_a_radio_that_does_not_answer);
+  RUN_TEST(test_a_radio_back_at_its_reset_values_lost_its_settings);
+  RUN_TEST(test_every_frequency_that_can_be_set_reads_back);
+  RUN_TEST(test_only_faults_of_the_chip_are_recovered);
+  RUN_TEST(test_recovery_is_tried_at_intervals_and_sooner_when_asked);
+  RUN_TEST(test_only_the_tx_state_is_transmitting);
   return UNITY_END();
 }

@@ -403,6 +403,22 @@ static void test_flush_reports_every_drop_when_events_arent_collected() {
   }
   for(uint8_t i = 0; i < n; i++) TEST_ASSERT_EQUAL_UINT8(1, outcomes[i]);
 }
+static void test_a_job_the_radio_cannot_send_is_dropped_and_the_next_goes_out() {
+  RadioScheduler s;
+  const uint32_t a = submit(s, REMOTE_A);
+  const uint32_t b = submit(s, REMOTE_B);
+  somfy_tx_job_t job;
+  uint32_t waitMs;
+  TEST_ASSERT_TRUE(s.next(0, job, waitMs));
+  s.drop(a, 5);
+  // Dropped, never started, and only once.
+  assertEvent(s, tx_event_t::dropped, a);
+  s.drop(a, 6);
+  TEST_ASSERT_FALSE(s.start(a, 6));
+  s.ended(a, true, 6);
+  assertNoEvents(s);
+  TEST_ASSERT_EQUAL_UINT32(b, runNext(s));
+}
 static void test_unknown_ticket_is_ignored() {
   RadioScheduler s;
   TEST_ASSERT_FALSE(s.keepSending(0));
@@ -503,6 +519,7 @@ int main(int argc, char **argv) {
   RUN_TEST(test_every_job_gets_one_outcome_across_a_flush);
   RUN_TEST(test_no_outcome_is_lost_when_events_arent_collected);
   RUN_TEST(test_flush_reports_every_drop_when_events_arent_collected);
+  RUN_TEST(test_a_job_the_radio_cannot_send_is_dropped_and_the_next_goes_out);
   RUN_TEST(test_unknown_ticket_is_ignored);
   RUN_TEST(test_suspend_flushes_and_refuses_jobs);
   RUN_TEST(test_resume_needs_every_reason_cleared);

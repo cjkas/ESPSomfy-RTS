@@ -97,6 +97,11 @@ bool RadioScheduler::start(uint32_t ticket, uint32_t now) {
   this->post(tx_event_t::started, this->takenJob, now);
   return true;
 }
+void RadioScheduler::drop(uint32_t ticket, uint32_t now) {
+  if(ticket == 0 || ticket != this->taken) return;
+  this->post(tx_event_t::dropped, this->takenJob, now);
+  this->taken = 0;
+}
 bool RadioScheduler::keepSending(uint32_t ticket) const {
   return ticket != 0 && ticket == this->taken && !this->takenFlushed;
 }

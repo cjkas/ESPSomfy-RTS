@@ -65,10 +65,14 @@ class Transceiver {
   private:
     friend struct transceiver_config_t;
     // Published under the radio lock; queue producers never wait on SPI.
-    std::atomic<bool> _available{false};
     // False while apply() refused the radio's pins (#140): nothing may then
-    // touch them, a generic radio included.
-    std::atomic<bool> _pinsUsable{true};
+    // touch them.
+    std::atomic<bool> _available{false};
+    std::atomic<radio_fault_t> _fault{radio_fault_t::none};
+    // A command was refused because of the fault, so set the radio up soon.
+    std::atomic<bool> _recoveryAsked{false};
+    uint32_t _lastRecovery = 0;     // millis(), under the radio lock
+    uint16_t _emittedState = 0xFFFF; // what radioState last told the clients
     static void handleReceive();
     static void txTask(void *arg);
     bool _received = false;
@@ -76,13 +80,34 @@ class Transceiver {
     // Only touched under the TX queue lock.
     RadioScheduler sched;
     void startTxTask();
+    // These five are called with the radio lock held.
+    // Publishes what the radio's setup or a transmission found, and logs it
+    // when it changed.
+    void setFault(radio_fault_t fault);
+    // Writes the settings to the CC1101, reads them back and starts
+    // receiving.  Publishes nothing.
+    radio_fault_t setupRadio();
     bool startReceive();
+    // Sets a radio with a fault, or one that lost its settings, up again.
+    bool recover();
+    // Has the radio transmit, after setting it up again when it has to.  False
+    // when it doesn't, and nothing may be sent.
+    bool prepareTransmit();
+    // The radio task's turn to recover the radio, and how long until then.
+    void recoverIdle();
+    uint32_t recoveryWait();
+    bool mayTransmit() const;
+    // Tells the clients when the radio's state changed.  loop() only.
+    void emitRadioState();
     bool transmitJob(somfy_tx_job_t &job);
     // Sends a job taken off the queue and leaves a frame beat after it.
     void runJob(somfy_tx_job_t &job);
   public:
     transceiver_config_t config;
-    bool available() const { return BoardProfile::integratedRadio ? _available.load() : this->config.enabled && _pinsUsable.load(); }
+    // Whether the radio is enabled, set up and working.
+    bool available() const { return _available.load(); }
+    // Why it isn't, none when it is or is disabled.
+    radio_fault_t fault() const { return _fault.load(); }
     bool printBuffer = false;
     bool fromJSON(JsonObject& obj);
     // Swaps in, saves and applies the config.
@@ -103,7 +128,8 @@ class Transceiver {
     void resumeTx(uint8_t reason);
     bool txSuspended();
     bool txHasRoom();
-    void beginTransmit();
+    // Whether the radio is transmitting.
+    bool beginTransmit();
     void endTransmit();
     void emitFrame(somfy_frame_t *frame, somfy_rx_t *rx = nullptr);
     void beginFrequencyScan();

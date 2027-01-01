@@ -23,9 +23,55 @@ float radioFrequencyMHz(uint32_t freqWord);
 // True when the registers say a CC1101 is wired up and configured for async
 // OOK/ASK on the pins and frequency (MHz) we asked for.
 bool radioRegistersReady(const radio_readings_t &r, float requestedMHz);
+// The part of it that is about the registers only, not what the chip says it
+// is: they hold what the setup wrote.  After a reset of the CC1101 they don't.
+bool radioSettingsKept(const radio_readings_t &r, float requestedMHz);
+
+// Why the radio can't be used.
+enum class radio_fault_t : uint8_t {
+  none,
+  pins,           // wired to a pin this chip can't use (#140)
+  frequency,      // the board's radio can't use the frequency
+  not_responding, // no chip answers on the SPI
+  settings,       // the registers don't hold what was written
+  receive,        // it doesn't switch to receive
+  transmit,       // it doesn't switch to transmit
+  hung            // the setup was interrupted on RADIO_INIT_TRIES boots
+};
+// What the fault is, for people: the log, the web UI's banner and a refused
+// op.  "" for none.
+const char *radioFaultText(radio_fault_t fault);
+// What the registers read back after the setup say.  answered is false when an
+// SPI access timed out.  Only the integrated radio is known to be a genuine
+// CC1101: clones report other part and version numbers, so those of a generic
+// radio don't count.
+radio_fault_t radioSetupFault(bool answered, const radio_readings_t &r, float requestedMHz, bool integratedRadio);
+// Whether setting the radio up again may clear the fault without the user.
+// Not pins and frequency, which only change with the settings, and not hung,
+// since another try could hang again.
+bool radioFaultRecoverable(radio_fault_t fault);
+
+// Times the setup is tried at boot and after a save of the settings.
+#define RADIO_SETUP_TRIES 3
+#define RADIO_SETUP_PAUSE_MS 50
+// How often a radio with a fault is set up again, and how soon after the last
+// try when a command was just refused because of the fault.
+#define RADIO_RECOVERY_MS 30000
+#define RADIO_RECOVERY_ASKED_MS 2000
+#define RADIO_RECOVERY_NEVER 0xFFFFFFFFu
+// How long until the radio is set up again, 0 for now and RADIO_RECOVERY_NEVER
+// when it won't be.  sinceLast is the time since the last try.
+uint32_t radioRecoveryWait(radio_fault_t fault, bool asked, uint32_t sinceLast);
 
 // CC1101_MARCSTATE value while receiving.
 #define RADIO_MARCSTATE_RX 0x0D
+// CC1101_MARCSTATE value while transmitting.
+#define RADIO_MARCSTATE_TX 0x13
+// How long the radio may take to get there from idle.  It calibrates on the
+// way, which takes under 1 ms.
+#define RADIO_TX_WAIT_US 3000
+// Whether the radio is transmitting.  Only the 5 state bits are looked at.
+bool radioIsTransmitting(uint8_t marcstate);
 // Tries at entering receive before the radio is given up as unavailable.
 // One retry: go idle and call SetRx again, so a single missed switch after a
 // transmission does not disable the radio until reboot.
@@ -56,19 +102,19 @@ struct radio_init_step_t {
 // the count it stored, maxTries RADIO_INIT_TRIES.
 radio_init_step_t radioInitStep(bool lastCompleted, uint8_t hangs, uint8_t maxTries);
 
-// Whether a job for the radio may be queued or sent.  A generic radio is
-// always allowed, as before; the integrated one only once it is ready.
-bool radioMayTransmit(bool integratedRadio, bool radioAvailable);
+// Whether a job for the radio may be queued or sent: only once the radio is
+// ready.  A disabled generic radio takes every job and sends nothing, so its
+// shades are simulated, as before.
+bool radioMayTransmit(bool integratedRadio, bool enabled, bool radioAvailable);
 
 // Why a request that needs the radio (a frequency scan) is refused, or nullptr
-// when it may go ahead.  Texts are the ones clients show.  A generic radio is
-// available exactly when it is enabled, so it only ever gets the first one.
-const char *radioRefusalReason(bool enabled, bool radioAvailable);
+// when it may go ahead.  Texts are the ones clients show.
+const char *radioRefusalReason(bool enabled, radio_fault_t fault);
 
 // Whether a queued repeater frame is discarded instead of kept for another
-// try: while transmitting is suspended, or the integrated radio is unavailable
-// (a stale repeat must not go out when the radio comes back).
-bool repeaterFrameDropped(bool txSuspended, bool integratedRadio, bool radioAvailable);
+// try: while transmitting is suspended, or the radio takes no jobs (a stale
+// repeat must not go out when the radio comes back).
+bool repeaterFrameDropped(bool txSuspended, bool mayTransmit);
 
 // The six pins the radio is wired to.
 struct radio_pins_t {

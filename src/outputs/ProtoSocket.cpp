@@ -753,6 +753,14 @@ void ProtoSocket::settingsChanged(uint32_t savedBy, const char *section) {
     if(id && id != savedBy) ws.text(id, frameBuffer, eventJson.length());
   }
 }
+void ProtoSocket::radioState(bool enabled, bool ready, const char *error) {
+  if(!this->sending()) return;
+  ProtoWriter w(beginEvent(proto_type_t::radioState));
+  w.add(proto_field_t::enabled, enabled);
+  w.add(proto_field_t::radioInit, ready);
+  w.add(proto_field_t::radioError, error);
+  sendEvent();
+}
 // The client that saved the security settings, closed once its reply has
 // gone: a close frame goes ahead of the messages waiting to be sent.
 // loop() only.

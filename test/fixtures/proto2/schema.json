@@ -1,5 +1,5 @@
 {
- "hash": "6ed63a48",
+ "hash": "7fc983b6",
  "types": {
   "1": "hello",
   "2": "reply",
@@ -66,7 +66,8 @@
   "144": "frequencyScan",
   "145": "repeaters",
   "146": "settingsChanged",
-  "147": "wifiNetworks"
+  "147": "wifiNetworks",
+  "148": "radioState"
  },
  "fields": {
   "D": {
@@ -252,6 +253,11 @@
   "en": {
    "name": "enabled",
    "kind": "b",
+   "default": 0
+  },
+  "er": {
+   "name": "radioError",
+   "kind": "s",
    "default": 0
   },
   "f": {

@@ -36,8 +36,7 @@ void begin() {
 
 bool prepareRadio(float frequency) {
   begin();
-  // This hardware profile selects only the 433 MHz RF filter path.
-  if(!(frequency >= 387.0f && frequency <= 464.0f)) {
+  if(!frequencyUsable(frequency)) {
     ESP_LOGW(TAG, "Radio disabled: frequency is outside the selected 433 MHz band");
     return false;
   }
@@ -52,7 +51,7 @@ bool prepareRadio(float frequency) {
   while(digitalRead(miso) == HIGH && millis() - started < 20) delay(1);
   bool ready = digitalRead(miso) == LOW;
   digitalWrite(cs, HIGH);
-  if(!ready) ESP_LOGW(TAG, "CC1101 not ready: MISO stayed HIGH; check power/shared SPI before retrying");
+  if(!ready) ESP_LOGD(TAG, "CC1101 not ready: MISO stayed HIGH; check power/shared SPI before retrying");
   if(ready) SPI.begin(sck, miso, mosi, cs);
   return ready;
 }

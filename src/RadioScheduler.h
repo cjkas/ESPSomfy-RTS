@@ -36,6 +36,9 @@ class RadioScheduler {
     // The job taken is about to go on air.  False when it was flushed since,
     // it is then dropped and must not be sent.
     bool start(uint32_t ticket, uint32_t now);
+    // The job taken can't go on air: the radio doesn't transmit.  It is
+    // dropped.  Called in place of start().
+    void drop(uint32_t ticket, uint32_t now);
     // Whether the job on air should send its next frame.  A flush cuts it
     // short.
     bool keepSending(uint32_t ticket) const;

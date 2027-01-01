@@ -530,6 +530,8 @@ function startSocket() {
     proto.on('frame', (d) => somfy.procRemoteFrame(ProtoViews.frame(proto.schema, d)));
     proto.on('frequencyScan', (d) => somfy.procFrequencyScan(ProtoViews.scan(proto.schema, d)));
     proto.on('shadeCommanded', (d) => console.log(d));
+    // Only the banner: the radio panel may be being edited.
+    proto.on('radioState', (d) => somfy.showRadioError(proto.schema.fill(Object.assign({}, d), ['enabled', 'radioInit', 'radioError'])));
     // Another client saved settings: show them as they are now.
     proto.on('settingsChanged', (d) => {
         switch (d.section) {
@@ -1973,11 +1975,18 @@ class Somfy {
             }
             let config = ProtoViews.radio(proto.schema, radio);
             ui.toElement(document.getElementById('divTransceiverSettings'), { transceiver: { config: config } });
-            document.getElementById('divRadioError').style.display = config.radioInit ? 'none' : '';
+            this.showRadioError(config);
             this.radioPinsFixed = !!config.fixedPins;
             ProtoViews.showRadioPins(document, this.radioPinsFixed);
             this.checkBootPins();
         });
+    }
+    // The banner that says the radio doesn't work, and why.
+    showRadioError(config) {
+        let error = ProtoViews.radioError(config);
+        let div = document.getElementById('divRadioError');
+        if (error) div.innerText = error;
+        div.style.display = error ? '' : 'none';
     }
     // Warns of radio pins that can stop the board booting (issue #34).
     checkBootPins() {

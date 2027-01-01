@@ -55,6 +55,12 @@ class ProtoViews {
         }
         return fields;
     }
+    // What the radio banner says, from the radio section or a radioState event:
+    // why the radio doesn't work, '' when it does or is turned off.
+    static radioError(config) {
+        if (config.radioInit || !config.enabled) return '';
+        return config.radioError || 'Radio Not Initialized';
+    }
     // Where the radio is wired to the board (config.fixedPins) its six pins
     // can't be changed: the pin selects are disabled and the note shown.
     static showRadioPins(doc, fixed) {
@@ -77,7 +83,7 @@ class ProtoViews {
 ProtoViews.WIFI = ['ssid', 'hasPassphrase', 'roaming', 'hidden'];
 ProtoViews.ETHERNET = ['boardType', 'phyType', 'CLKMode', 'phyAddress', 'PWRPin', 'MDCPin', 'MDIOPin'];
 // The radio fields the device only sends.
-ProtoViews.RADIO_SHOWN = ['radioInit', 'fixedPins'];
+ProtoViews.RADIO_SHOWN = ['radioInit', 'radioError', 'fixedPins'];
 ProtoViews.RADIO_PIN_SELECTS = ['selTransSCKPin', 'selTransCSNPin', 'selTransMOSIPin', 'selTransMISOPin', 'selTransTXPin', 'selTransRXPin'];
 ProtoViews.RADIO_PINS_NOTE = 'divRadioPinsFixed';
 ProtoViews.IP = ['dhcp', 'ip', 'gateway', 'subnet', 'dns1', 'dns2'];
@@ -89,7 +95,7 @@ ProtoViews.SETTINGS = {
     mqtt: ['enabled', 'pubDisco', 'protocol', 'hostname', 'port', 'username', 'hasPassword', 'rootTopic', 'discoTopic'],
     security: ['securityType', 'username', 'hasPassword', 'hasPin'],
     radio: ['bitLength', 'proto', 'enabled', 'TXPin', 'RXPin', 'SCKPin', 'MOSIPin', 'MISOPin', 'CSNPin', 'frequency', 'rxBandwidth',
-        'deviation', 'txPower', 'noiseDetection', 'radioInit', 'fixedPins']
+        'deviation', 'txPower', 'noiseDetection', 'radioInit', 'radioError', 'fixedPins']
 };
 // Picks the frame a remote or repeater is linked from.  A frame the device
 // decoded as invalid has a random address, and with only a 4-bit checksum

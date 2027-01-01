@@ -36,7 +36,7 @@ uint8_t rxmode = 0;  // Indicates whether the radio is in receive mode.  Just to
 #endif
 #define TX_QUEUE_DELAY 100
 #define TX_TASK_PRIORITY 5
-#define TX_TASK_STACK 4096
+#define TX_TASK_STACK 5120  // The CC1101 setup runs on it too, to recover the radio.
 #define TX_RX_IDLE_WAIT 300  // Max ms a repeater frame waits for an incoming frame to finish.
 // Serializes all access to the CC1101 (SPI) and the TX/RX pins between the
 // radio task, the main loop and the async web server task.
@@ -122,7 +122,9 @@ void somfy_frame_t::decodeFrame(somfy_rx_t *rx) {
     // Don't stall the main loop behind a transmission just to read the RSSI.
     // The frame object is reused so clear the RSSI rather than reporting a stale one.
     RadioLock lock(0);
-    this->rssi = lock.locked ? ELECHOUSE_cc1101.getRssi() : 0;
+    if(lock.locked) ELECHOUSE_cc1101.clearFailed();
+    const int level = lock.locked ? ELECHOUSE_cc1101.getRssi() : 0;
+    this->rssi = lock.locked && !ELECHOUSE_cc1101.failed() ? level : 0;
   }
   this->decodeFrame(rx->payload);
 }
@@ -312,6 +314,7 @@ void Transceiver::beginFrequencyScan() {
     scanStart = millis();
     pinMode(this->config.RXPin, INPUT);
     interruptPin = digitalPinToInterrupt(this->config.RXPin);
+    ELECHOUSE_cc1101.clearFailed();
     ELECHOUSE_cc1101.setRxBW(this->config.rxBandwidth);              // Set the Receive Bandwidth in kHz. Value from 58.03 to 812.50. Default is 812.50 kHz.
     ELECHOUSE_cc1101.SetRx();
     markFreq = currFreq = 433.0f;
@@ -325,6 +328,7 @@ void Transceiver::beginFrequencyScan() {
 void Transceiver::processFrequencyScan(bool received) {
   RadioLock lock;
   if(this->available() && rxmode == 3) {
+    ELECHOUSE_cc1101.clearFailed();
     if(received) {
       currRSSI = ELECHOUSE_cc1101.getRssi();
       if((long)(markFreq * 100) == (long)(currFreq * 100)) {
@@ -422,7 +426,7 @@ void Transceiver::clearReceived(void) {
       attachInterrupt(interruptPin, handleReceive, CHANGE);
 }
 void Transceiver::enableReceive(void) {
-    if(this->available()) this->startReceive();
+    if(this->available() && !this->startReceive()) this->setFault(radio_fault_t::receive);
 }
 bool Transceiver::startReceive() {
     uint32_t timing = millis();
@@ -430,32 +434,27 @@ bool Transceiver::startReceive() {
     rxmode = 1;
     pinMode(this->config.RXPin, INPUT);
     interruptPin = digitalPinToInterrupt(this->config.RXPin);
-    if(BoardProfile::integratedRadio) {
-      // One missed switch into RX is retried from idle before the radio is
-      // given up as unavailable.
-      for(uint8_t attempt = 0;; attempt++) {
-        ELECHOUSE_cc1101.SetRx();
-        const uint32_t tried = millis();
-        uint8_t state;
-        do {
-          delay(1);
-          state = ELECHOUSE_cc1101.SpiReadStatus(CC1101_MARCSTATE) & 0x1F;
-        } while(state != RADIO_MARCSTATE_RX && millis() - tried < 20);
-        const rx_outcome_t outcome = radioRxOutcome(state, attempt, RADIO_RX_ATTEMPTS);
-        if(outcome == rx_outcome_t::ready) break;
-        ELECHOUSE_cc1101.setSidle();
-        if(outcome == rx_outcome_t::retry) {
-          ESP_LOGW(TAG, "CC1101 MARCSTATE=0x%02X, not RX; trying again", state);
-          continue;
-        }
-        ESP_LOGW(TAG, "CC1101 MARCSTATE=0x%02X, failed to enter RX; radio unavailable", state);
-        this->config.radioInit = false;
-        this->_available = false;
-        rxmode = 0;
-        return false;
-      }
+    // One missed switch into RX is retried from idle before the radio is
+    // given up as unavailable.
+    for(uint8_t attempt = 0;; attempt++) {
+      ELECHOUSE_cc1101.clearFailed();
+      ELECHOUSE_cc1101.SetRx();
+      const uint32_t tried = millis();
+      uint8_t state;
+      do {
+        delay(1);
+        state = ELECHOUSE_cc1101.SpiReadStatus(CC1101_MARCSTATE) & 0x1F;
+      } while(state != RADIO_MARCSTATE_RX && millis() - tried < 20);
+      const rx_outcome_t outcome = radioRxOutcome(state, attempt, RADIO_RX_ATTEMPTS);
+      if(outcome == rx_outcome_t::ready) break;
+      ELECHOUSE_cc1101.setSidle();
+      // A recovery fails the same way every time, so only what is new is logged.
+      if(this->fault() == radio_fault_t::none) ESP_LOGW(TAG, "CC1101 MARCSTATE=0x%02X, not RX", state);
+      if(outcome == rx_outcome_t::retry) continue;
+      interruptPin = 0;
+      rxmode = 0;
+      return false;
     }
-    else ELECHOUSE_cc1101.SetRx();
     //attachInterrupt(interruptPin, handleReceive, FALLING);
     attachInterrupt(interruptPin, handleReceive, CHANGE);
     ESP_LOGD(TAG, "Enabled receive on Pin #%d Timing: %ld", this->config.RXPin, millis() - timing);
@@ -483,8 +482,7 @@ void Transceiver::setConfig(const transceiver_config_t &cfg) {
     pinMode(this->config.TXPin, INPUT);
   // available() is read without the lock: it must never pair the new pins
   // with the old pins' verdict.  apply() sets it again.
-  radio_pin_problem_t problem;
-  _pinsUsable = !next.findUnusablePin(problem);
+  _available = false;
   this->config = next;
   this->config.save();
   this->config.apply();
@@ -722,8 +720,7 @@ static void warnBootPin(const char *name, uint8_t pin) {
   const char *effect = bootPinEffect(pin);
   if(effect) ESP_LOGW(TAG, "Radio %s is on GPIO%u, a strapping pin the radio can drive at reset.  %s", name, pin, effect);
 }
-static bool checkBoardRadio(float frequency) {
-  if(!BoardProfile::integratedRadio) return true;
+static radio_readings_t readRadio() {
   radio_readings_t r;
   r.partnum = ELECHOUSE_cc1101.SpiReadStatus(CC1101_PARTNUM);
   r.version = ELECHOUSE_cc1101.SpiReadStatus(CC1101_VERSION);
@@ -734,136 +731,193 @@ static bool checkBoardRadio(float frequency) {
   r.freqWord = (static_cast<uint32_t>(ELECHOUSE_cc1101.SpiReadReg(CC1101_FREQ2)) << 16) |
     (static_cast<uint32_t>(ELECHOUSE_cc1101.SpiReadReg(CC1101_FREQ1)) << 8) |
     ELECHOUSE_cc1101.SpiReadReg(CC1101_FREQ0);
-  ESP_LOGD(TAG, "CC1101 PARTNUM=0x%02X VERSION=0x%02X IOCFG0=0x%02X IOCFG2=0x%02X PKTCTRL0=0x%02X MDMCFG2=0x%02X",
-    r.partnum, r.version, r.iocfg0, r.iocfg2, r.pktctrl0, r.mdmcfg2);
-  ESP_LOGD(TAG, "CC1101 frequency requested=%.3f readback=%.3f MHz; GDO0 TX=%u GDO2 RX=%u",
-    frequency, radioFrequencyMHz(r.freqWord), BoardProfile::tx, BoardProfile::rx);
-  return radioRegistersReady(r, frequency);
+  return r;
+}
+static void logReadings(const radio_readings_t &r, float frequency) {
+  ESP_LOGW(TAG, "CC1101 PARTNUM=0x%02X VERSION=0x%02X IOCFG0=0x%02X IOCFG2=0x%02X PKTCTRL0=0x%02X MDMCFG2=0x%02X frequency requested=%.3f readback=%.3f MHz",
+    r.partnum, r.version, r.iocfg0, r.iocfg2, r.pktctrl0, r.mdmcfg2, frequency, radioFrequencyMHz(r.freqWord));
 }
 
+void Transceiver::setFault(radio_fault_t fault) {
+  this->config.radioInit = this->config.enabled && fault == radio_fault_t::none;
+  this->_available = this->config.radioInit;
+  const radio_fault_t before = this->_fault.exchange(fault);
+  if(fault == before) return;
+  if(fault != radio_fault_t::none) ESP_LOGE(TAG, "%s", radioFaultText(fault));
+  else if(this->config.enabled) ESP_LOGW(TAG, "The radio works again");
+}
+radio_fault_t Transceiver::setupRadio() {
+  const transceiver_config_t &cfg = this->config;
+  this->disableReceive();
+  if(!BoardProfile::prepareRadio(cfg.frequency)) return radio_fault_t::not_responding;
+  ELECHOUSE_cc1101.clearFailed();
+  //if(cfg.TXPin != cfg.RXPin)
+  //  pinMode(cfg.TXPin, OUTPUT);
+  //pinMode(cfg.RXPin, INPUT);
+  // Essentially these call only preform the two functions above.
+  if(cfg.TXPin == cfg.RXPin)
+    ELECHOUSE_cc1101.setGDO0(cfg.TXPin);   // This pin may be shared.
+  else
+    ELECHOUSE_cc1101.setGDO(cfg.TXPin, cfg.RXPin); // GDO0, GDO2
+  ESP_LOGD(TAG, "Setting SPI Pins SCK:%u MISO:%u MOSI:%u CSN:%u", cfg.SCKPin, cfg.MISOPin, cfg.MOSIPin, cfg.CSNPin);
+  ELECHOUSE_cc1101.setSpiPin(cfg.SCKPin, cfg.MISOPin, cfg.MOSIPin, cfg.CSNPin);
+  ESP_LOGD(TAG, "Radio Pins Configured!");
+  ELECHOUSE_cc1101.Init();
+  ELECHOUSE_cc1101.setCCMode(0);                            // set config for internal transmission mode.
+  ELECHOUSE_cc1101.setMHZ(cfg.frequency);                   // Here you can set your basic frequency. The lib calculates the frequency automatically (default = 433.92).The cc1101 can: 300-348 MHZ, 387-464MHZ and 779-928MHZ. Read More info from datasheet.
+  ELECHOUSE_cc1101.setRxBW(cfg.rxBandwidth);                // Set the Receive Bandwidth in kHz. Value from 58.03 to 812.50. Default is 812.50 kHz.
+  ELECHOUSE_cc1101.setDeviation(cfg.deviation);             // Set the Frequency deviation in kHz. Value from 1.58 to 380.85. Default is 47.60 kHz.
+  ELECHOUSE_cc1101.setPA(cfg.txPower);                      // Set TxPower. The following settings are possible depending on the frequency band.  (-30  -20  -15  -10  -6    0    5    7    10   11   12) Default is max!
+  ELECHOUSE_cc1101.setModulation(2);                        // Set modulation mode. 0 = 2-FSK, 1 = GFSK, 2 = ASK/OOK, 3 = 4-FSK, 4 = MSK.
+  ELECHOUSE_cc1101.setManchester(1);                        // Enables Manchester encoding/decoding. 0 = Disable. 1 = Enable.
+  ELECHOUSE_cc1101.setPktFormat(3);                         // Format of RX and TX data. 
+                                                            // 0 = Normal mode, use FIFOs for RX and TX. 
+                                                            // 1 = Synchronous serial mode, Data in on GDO0 and data out on either of the GDOx pins. 
+                                                            // 2 = Random TX mode; sends random data using PN9 generator. Used for test. Works as normal mode, setting 0 (00), in RX. 
+                                                            // 3 = Asynchronous serial mode, Data in on GDO0 and data out on either of the GDOx pins.
+  ELECHOUSE_cc1101.setDcFilterOff(0);                       // Disable digital DC blocking filter before demodulator. Only for data rates â‰¤ 250 kBaud The recommended IF frequency changes when the DC blocking is disabled. 
+                                                            // 1 = Disable (current optimized). 
+                                                            // 0 = Enable (better sensitivity).
+  ELECHOUSE_cc1101.setCrc(0);                               // 1 = CRC calculation in TX and CRC check in RX enabled. 0 = CRC disabled for TX and RX.
+  ELECHOUSE_cc1101.setCRC_AF(0);                            // Enable automatic flush of RX FIFO when CRC is not OK. This requires that only one packet is in the RXIFIFO and that packet length is limited to the RX FIFO size.
+  ELECHOUSE_cc1101.setSyncMode(4);                          // Combined sync-word qualifier mode. 
+                                                            // 0 = No preamble/sync. 
+                                                            // 1 = 16 sync word bits detected. 
+                                                            // 2 = 16/16 sync word bits detected. 
+                                                            // 3 = 30/32 sync word bits detected. 
+                                                            // 4 = No preamble/sync, carrier-sense above threshold. 
+                                                            // 5 = 15/16 + carrier-sense above threshold. 
+                                                            // 6 = 16/16 + carrier-sense above threshold. 
+                                                            // 7 = 30/32 + carrier-sense above threshold.
+  ELECHOUSE_cc1101.setAdrChk(0);                            // Controls address check configuration of received packages. 
+                                                            // 0 = No address check. 
+                                                            // 1 = Address check, no broadcast. 
+                                                            // 2 = Address check and 0 (0x00) broadcast. 
+                                                            // 3 = Address check and 0 (0x00) and 255 (0xFF) broadcast.
+
+  const radio_readings_t r = readRadio();
+  const radio_fault_t fault = radioSetupFault(!ELECHOUSE_cc1101.failed(), r, cfg.frequency, BoardProfile::integratedRadio);
+  if(fault != radio_fault_t::none) {
+    if(fault != this->fault()) logReadings(r, cfg.frequency);
+    return fault;
+  }
+  return this->startReceive() ? radio_fault_t::none : radio_fault_t::receive;
+}
 void transceiver_config_t::apply() {
-    Preferences pref;
     // A transmission in flight stops after its current frame so the radio can
     // be reconfigured.  Queued frames are already encoded and go out with the
     // new settings.
     RadioLock lock(portMAX_DELAY, true);
+    Transceiver &radio = somfy.transceiver;
     // Reconfiguring the radio ends a frequency scan so TX may resume.
     const bool wasScanning = rxmode == 3;
-    somfy.transceiver.disableReceive();
-    // Generic radios retain their enabled-based availability. The integrated
-    // radio is published ready only after its register/RX checks succeed.
-    somfy.transceiver._available = false;
+    radio.disableReceive();
+    // The radio is published ready only after its register/RX checks succeed.
+    radio._available = false;
     if(wasScanning) {
-      somfy.transceiver.resumeTx(TX_SUSPEND_SCAN);
+      radio.resumeTx(TX_SUSPEND_SCAN);
       scanEmitPending = true;
     }
     this->applyBoardPins();
     radioBitLength = this->type;
+    if(!this->enabled) {
+      if(this->radioInit) {
+        ELECHOUSE_cc1101.clearFailed();
+        ELECHOUSE_cc1101.setSidle();
+      }
+      radio.setFault(radio_fault_t::none);
+      return;
+    }
     // Checked before any pin is touched: a pin that holds the flash hangs the
     // chip, and a backup restored from another chip can hold one (#140).
-    // While they're refused, a generic radio isn't available either, so
-    // nothing transmits or receives on them.
+    // While they're refused nothing transmits or receives on them.
     radio_pin_problem_t problem;
-    const bool pinsUsable = !this->findUnusablePin(problem);
-    somfy.transceiver._pinsUsable = pinsUsable;
-    if(this->enabled) {
-      this->radioInit = false;
-      if(!pinsUsable) {
-        ESP_LOGE(TAG, "Radio %s is on GPIO%u, which this chip can't use for it: pick another pin", problem.name, problem.pin);
-        return;
-      }
-      if(!BoardProfile::prepareRadio(this->frequency)) return;
-      pref.begin("CC1101");
-      // radioInit is left false while the setup runs, so a boot that hangs in
-      // it shows on the next one.  It gets a few more tries before the radio
-      // stays off; saving the radio settings starts the count again.
-      const radio_init_step_t step = radioInitStep(pref.getBool("radioInit", true), pref.getUChar("initHangs", 0), RADIO_INIT_TRIES);
-      pref.putUChar("initHangs", step.hangs);
-      if(step.init) pref.putBool("radioInit", false);
-      this->radioInit = false;
-      pref.end();
-      if(!step.init) {
-        ESP_LOGE(TAG, "The radio setup hung on the last %u boots, so the radio stays off: save the radio settings to try again", step.hangs);
-        return;
-      }
-      if(step.hangs > 0) ESP_LOGW(TAG, "The radio setup hung on the last boot, trying again (%u of %u)", step.hangs, RADIO_INIT_TRIES - 1);
-      ESP_LOGD(TAG, "Applying radio settings - Setting Data Pins RX:%u TX:%u", this->RXPin, this->TXPin);
-      // The pins the CC1101 drives: at power-up GDO0 puts out a clock, GDO2
-      // CHIP_RDYn, and SO follows CHIP_RDYn while CSN is low.  Once it is
-      // set up, GDO2 puts out what it hears.  The web UI checks the same
-      // (data-src/js/pins.js).
-      warnBootPin("TX", this->TXPin);
-      if(this->RXPin != this->TXPin) warnBootPin("RX", this->RXPin);
-      warnBootPin("MISO", this->MISOPin);
-      //if(this->TXPin != this->RXPin)
-      //  pinMode(this->TXPin, OUTPUT);
-      //pinMode(this->RXPin, INPUT);
-      // Essentially these call only preform the two functions above.
-      if(this->TXPin == this->RXPin)
-        ELECHOUSE_cc1101.setGDO0(this->TXPin); // This pin may be shared.
-      else
-        ELECHOUSE_cc1101.setGDO(this->TXPin, this->RXPin); // GDO0, GDO2
-      ESP_LOGD(TAG, "Setting SPI Pins SCK:%u MISO:%u MOSI:%u CSN:%u", this->SCKPin, this->MISOPin, this->MOSIPin, this->CSNPin);
-      ELECHOUSE_cc1101.setSpiPin(this->SCKPin, this->MISOPin, this->MOSIPin, this->CSNPin);
-      ESP_LOGD(TAG, "Radio Pins Configured!");
-      ELECHOUSE_cc1101.Init();
-      ELECHOUSE_cc1101.setCCMode(0);                            // set config for internal transmission mode.
-      ELECHOUSE_cc1101.setMHZ(this->frequency);                 // Here you can set your basic frequency. The lib calculates the frequency automatically (default = 433.92).The cc1101 can: 300-348 MHZ, 387-464MHZ and 779-928MHZ. Read More info from datasheet.
-      ELECHOUSE_cc1101.setRxBW(this->rxBandwidth);              // Set the Receive Bandwidth in kHz. Value from 58.03 to 812.50. Default is 812.50 kHz.
-      ELECHOUSE_cc1101.setDeviation(this->deviation);           // Set the Frequency deviation in kHz. Value from 1.58 to 380.85. Default is 47.60 kHz.
-      ELECHOUSE_cc1101.setPA(this->txPower);                    // Set TxPower. The following settings are possible depending on the frequency band.  (-30  -20  -15  -10  -6    0    5    7    10   11   12) Default is max!
-      ELECHOUSE_cc1101.setModulation(2);                        // Set modulation mode. 0 = 2-FSK, 1 = GFSK, 2 = ASK/OOK, 3 = 4-FSK, 4 = MSK.
-      ELECHOUSE_cc1101.setManchester(1);                        // Enables Manchester encoding/decoding. 0 = Disable. 1 = Enable.
-      ELECHOUSE_cc1101.setPktFormat(3);                         // Format of RX and TX data. 
-                                                                // 0 = Normal mode, use FIFOs for RX and TX. 
-                                                                // 1 = Synchronous serial mode, Data in on GDO0 and data out on either of the GDOx pins. 
-                                                                // 2 = Random TX mode; sends random data using PN9 generator. Used for test. Works as normal mode, setting 0 (00), in RX. 
-                                                                // 3 = Asynchronous serial mode, Data in on GDO0 and data out on either of the GDOx pins.
-      ELECHOUSE_cc1101.setDcFilterOff(0);                       // Disable digital DC blocking filter before demodulator. Only for data rates â‰¤ 250 kBaud The recommended IF frequency changes when the DC blocking is disabled. 
-                                                                // 1 = Disable (current optimized). 
-                                                                // 0 = Enable (better sensitivity).
-      ELECHOUSE_cc1101.setCrc(0);                               // 1 = CRC calculation in TX and CRC check in RX enabled. 0 = CRC disabled for TX and RX.
-      ELECHOUSE_cc1101.setCRC_AF(0);                            // Enable automatic flush of RX FIFO when CRC is not OK. This requires that only one packet is in the RXIFIFO and that packet length is limited to the RX FIFO size.
-      ELECHOUSE_cc1101.setSyncMode(4);                          // Combined sync-word qualifier mode. 
-                                                                // 0 = No preamble/sync. 
-                                                                // 1 = 16 sync word bits detected. 
-                                                                // 2 = 16/16 sync word bits detected. 
-                                                                // 3 = 30/32 sync word bits detected. 
-                                                                // 4 = No preamble/sync, carrier-sense above threshold. 
-                                                                // 5 = 15/16 + carrier-sense above threshold. 
-                                                                // 6 = 16/16 + carrier-sense above threshold. 
-                                                                // 7 = 30/32 + carrier-sense above threshold.
-      ELECHOUSE_cc1101.setAdrChk(0);                            // Controls address check configuration of received packages. 
-                                                                // 0 = No address check. 
-                                                                // 1 = Address check, no broadcast. 
-                                                                // 2 = Address check and 0 (0x00) broadcast. 
-                                                                // 3 = Address check and 0 (0x00) and 255 (0xFF) broadcast.
-    
-      
-      const bool detected = ELECHOUSE_cc1101.getCC1101();
-      // Always collect the integrated board readback, even if detection fails.
-      const bool boardRadioValid = checkBoardRadio(this->frequency);
-      if (!detected || !boardRadioValid) {
-          ESP_LOGE(TAG, "Error setting up the radio");
-          this->radioInit = false;
-      }
-      else {
-          ESP_LOGI(TAG, "Successfully set up the radio");
-          this->radioInit = somfy.transceiver.startReceive();
-          somfy.transceiver._available = this->radioInit;
-      }
-      pref.begin("CC1101");
-      pref.putBool("radioInit", true);
-      pref.putUChar("initHangs", 0);
-      pref.end();
-      
+    if(this->findUnusablePin(problem)) {
+      ESP_LOGE(TAG, "Radio %s is on GPIO%u, which this chip can't use for it: pick another pin", problem.name, problem.pin);
+      radio.setFault(radio_fault_t::pins);
+      return;
     }
-    else {
-      if(this->radioInit) ELECHOUSE_cc1101.setSidle();
-      somfy.transceiver.disableReceive();
-      this->radioInit = false;
+    if(!BoardProfile::frequencyUsable(this->frequency)) {
+      radio.setFault(radio_fault_t::frequency);
+      return;
     }
+    Preferences pref;
+    pref.begin("CC1101");
+    // radioInit is left false while the setup runs, so a boot that hangs in
+    // it shows on the next one.  It gets a few more tries before the radio
+    // stays off; saving the radio settings starts the count again.  Only boot
+    // and a save come through here: recover() leaves the flash alone.
+    const radio_init_step_t step = radioInitStep(pref.getBool("radioInit", true), pref.getUChar("initHangs", 0), RADIO_INIT_TRIES);
+    pref.putUChar("initHangs", step.hangs);
+    if(step.init) pref.putBool("radioInit", false);
+    pref.end();
+    if(!step.init) {
+      radio.setFault(radio_fault_t::hung);
+      return;
+    }
+    if(step.hangs > 0) ESP_LOGW(TAG, "The radio setup hung on the last boot, trying again (%u of %u)", step.hangs, RADIO_INIT_TRIES - 1);
+    ESP_LOGD(TAG, "Applying radio settings - Setting Data Pins RX:%u TX:%u", this->RXPin, this->TXPin);
+    // The pins the CC1101 drives: at power-up GDO0 puts out a clock, GDO2
+    // CHIP_RDYn, and SO follows CHIP_RDYn while CSN is low.  Once it is
+    // set up, GDO2 puts out what it hears.  The web UI checks the same
+    // (data-src/js/pins.js).
+    warnBootPin("TX", this->TXPin);
+    if(this->RXPin != this->TXPin) warnBootPin("RX", this->RXPin);
+    warnBootPin("MISO", this->MISOPin);
+    radio_fault_t fault = radio.setupRadio();
+    for(uint8_t tries = 1; fault != radio_fault_t::none && tries < RADIO_SETUP_TRIES; tries++) {
+      delay(RADIO_SETUP_PAUSE_MS);
+      fault = radio.setupRadio();
+    }
+    radio._lastRecovery = millis();
+    radio._recoveryAsked = false;
+    radio.setFault(fault);
+    if(fault == radio_fault_t::none) ESP_LOGI(TAG, "Successfully set up the radio");
+    pref.begin("CC1101");
+    pref.putBool("radioInit", true);
+    pref.putUChar("initHangs", 0);
+    pref.end();
     //somfy.transceiver.printBuffer = this->printBuffer;
+}
+bool Transceiver::recover() {
+  this->_lastRecovery = millis();
+  this->_recoveryAsked = false;
+  radio_fault_t fault = this->setupRadio();
+  // A radio that didn't transmit has to show that it does now.  Nothing goes on
+  // air: the TX pin is low, which is no carrier.
+  if(fault == radio_fault_t::none && this->fault() == radio_fault_t::transmit) {
+    const bool transmits = this->beginTransmit();
+    ELECHOUSE_cc1101.setSidle();
+    if(!transmits) fault = radio_fault_t::transmit;
+    else if(!this->startReceive()) fault = radio_fault_t::receive;
+  }
+  this->setFault(fault);
+  return this->available();
+}
+bool Transceiver::mayTransmit() const {
+  return radioMayTransmit(BoardProfile::integratedRadio, this->config.enabled, this->available());
+}
+uint32_t Transceiver::recoveryWait() {
+  return radioRecoveryWait(this->fault(), this->_recoveryAsked, millis() - this->_lastRecovery);
+}
+void Transceiver::recoverIdle() {
+  RadioLock lock;
+  // A save may have set the radio up while this waited.
+  if(!radioFaultRecoverable(this->fault())) return;
+  // Not in the middle of an update or a frequency scan.  Both suspend TX
+  // before they take the radio, so this can't miss one.
+  if(this->txSuspended()) {
+    this->_lastRecovery = millis();
+    return;
+  }
+  this->recover();
+}
+void Transceiver::emitRadioState() {
+  const radio_fault_t fault = this->fault();
+  const uint16_t state = static_cast<uint8_t>(fault) | (this->config.enabled ? 0x100 : 0) | (this->available() ? 0x200 : 0);
+  if(state == this->_emittedState) return;
+  this->_emittedState = state;
+  protoSocket.radioState(this->config.enabled, this->available(), radioFaultText(fault));
 }
 bool Transceiver::begin() {
     if(!radioMutex) radioMutex = xSemaphoreCreateRecursiveMutex();
@@ -890,6 +944,7 @@ void Transceiver::loop() {
     somfy.processTxEvent(evt);
   }
   if(scanEmitPending.exchange(false)) this->emitFrequencyScan();
+  this->emitRadioState();
   if (noiseDetected && rxmode != 3 && this->config.noiseDetection) {
     if (millis() - noiseStart > 100) {
       gpio_intr_enable((gpio_num_t)interruptPin);
@@ -943,7 +998,7 @@ void Transceiver::loop() {
       }
       // Drop the frame rather than keep retrying it while the radio cannot
       // send: a stale repeat must not go out when the radio comes back.
-      if(repeaterFrameDropped(this->txSuspended(), BoardProfile::integratedRadio, this->available()) || this->submitTx(job)) {
+      if(repeaterFrameDropped(this->txSuspended(), this->mayTransmit()) || this->submitTx(job)) {
         somfy_tx_t sent;
         tx_queue.pop(&sent);
       }
@@ -958,7 +1013,17 @@ uint32_t Transceiver::submitTx(somfy_tx_job_t &job, bool priority, uint16_t dela
   }
   // Read published readiness without waiting behind a transmission. A queued
   // job checks it again under the radio lock immediately before sending.
-  if(!radioMayTransmit(BoardProfile::integratedRadio, this->available())) return 0;
+  // Refusing here keeps the rolling code for a command that can't go out.
+  if(!this->mayTransmit()) {
+    const radio_fault_t fault = this->fault();
+    ESP_LOGW(TAG, "Radio TX refused: %s", fault == radio_fault_t::none ? "the radio is off" : radioFaultText(fault));
+    // See about getting it back for the next one.
+    if(radioFaultRecoverable(fault)) {
+      this->_recoveryAsked = true;
+      xTaskNotifyGive(txTaskHandle);
+    }
+    return 0;
+  }
   uint32_t ticket;
   {
     TxQueueLock lock;
@@ -995,7 +1060,6 @@ static bool rxInProgress() { return *(volatile uint8_t *)&somfy_rx.cpt_synchro_h
 bool Transceiver::transmitJob(somfy_tx_job_t &job) {
   somfy_tx_t &tx = job.tx;
   bool complete = true;
-  this->beginTransmit();
   TxPriorityBoost boost;
   this->sendFrame(tx.payload, tx.hwsync, tx.bit_length);
   for(uint8_t i = 0; i < job.repeats; i++) {
@@ -1015,7 +1079,6 @@ bool Transceiver::transmitJob(somfy_tx_job_t &job) {
     if(tx.bit_length == 80) job.frame.encode80BitFrame(tx.payload, (uint8_t)(job.firstRepeat + i));
     this->sendFrame(tx.payload, tx.bit_length == 56 ? 7 : 6, tx.bit_length);
   }
-  this->endTransmit();
   return complete;
 }
 void Transceiver::runJob(somfy_tx_job_t &job) {
@@ -1030,10 +1093,21 @@ void Transceiver::runJob(somfy_tx_job_t &job) {
     {
       // The queue may have been flushed while we waited.
       TxQueueLock qlock;
-      start = this->sched.start(job.ticket, millis());
+      start = this->sched.keepSending(job.ticket);
     }
+    // Before the job counts as started, so a radio that doesn't transmit drops
+    // it and its shade stays where it is.
+    const bool ready = start && this->prepareTransmit();
+    {
+      TxQueueLock qlock;
+      if(start && !ready) this->sched.drop(job.ticket, millis());
+      // Drops it when it was flushed.
+      else start = this->sched.start(job.ticket, millis());
+    }
+    if(!ready) return;
+    const bool complete = start && this->transmitJob(job);
+    this->endTransmit();
     if(!start) return;
-    const bool complete = radioMayTransmit(BoardProfile::integratedRadio, this->available()) && this->transmitJob(job);
     TxQueueLock qlock;
     this->sched.ended(job.ticket, complete, millis());
   }
@@ -1052,7 +1126,16 @@ void Transceiver::txTask(void *arg) {
     }
     if(haveJob) trans->runJob(job);
     // submitTx() and suspendTx() wake us for a new job or a flush.
-    else ulTaskNotifyTake(pdTRUE, waitMs == RADIO_WAIT_FOREVER ? portMAX_DELAY : pdMS_TO_TICKS(waitMs) + 1);
+    else {
+      // Nothing to send, so time to see about a radio that doesn't work.
+      const uint32_t recoveryMs = trans->recoveryWait();
+      if(recoveryMs == 0) {
+        trans->recoverIdle();
+        continue;
+      }
+      if(recoveryMs < waitMs) waitMs = recoveryMs;
+      ulTaskNotifyTake(pdTRUE, waitMs == RADIO_WAIT_FOREVER ? portMAX_DELAY : pdMS_TO_TICKS(waitMs) + 1);
+    }
   }
 }
 void Transceiver::startTxTask() {
@@ -1066,13 +1149,49 @@ void Transceiver::startTxTask() {
   if(!txTaskHandle) ESP_LOGE(TAG, "Unable to start radio TX task");
 }
 somfy_frame_t& Transceiver::lastFrame() { return this->frame; }
-void Transceiver::beginTransmit() {
+bool Transceiver::prepareTransmit() {
+  // A disabled generic radio: sendFrame() sends nothing, as before.
+  if(!this->config.enabled) return this->mayTransmit();
+  if(!this->available()) {
+    if(!radioFaultRecoverable(this->fault()) || !this->recover()) return false;
+  }
+  else if(this->beginTransmit()) return true;
+  else {
+    ESP_LOGW(TAG, "Setting the radio up again");
+    if(!this->recover()) return false;
+  }
+  if(this->beginTransmit()) return true;
+  this->disableReceive();
+  this->setFault(radio_fault_t::transmit);
+  return false;
+}
+bool Transceiver::beginTransmit() {
+  this->disableReceive();
+  pinMode(this->config.TXPin, OUTPUT);
+  digitalWrite(this->config.TXPin, 0);
+  ELECHOUSE_cc1101.clearFailed();
+  // A CC1101 that was reset (a dip in its supply) still goes to TX, where it
+  // sends nothing a motor hears, so its registers are checked first.
+  const radio_readings_t r = readRadio();
+  const radio_fault_t fault = radioSetupFault(!ELECHOUSE_cc1101.failed(), r, this->config.frequency, BoardProfile::integratedRadio);
+  if(fault != radio_fault_t::none) {
     if(this->available()) {
-      this->disableReceive();
-      pinMode(this->config.TXPin, OUTPUT);
-      digitalWrite(this->config.TXPin, 0);
-      ELECHOUSE_cc1101.SetTx();
+      ESP_LOGW(TAG, "%s", radioFaultText(fault));
+      logReadings(r, this->config.frequency);
     }
+    return false;
+  }
+  ELECHOUSE_cc1101.SetTx();
+  const uint32_t since = micros();
+  uint8_t state = ELECHOUSE_cc1101.SpiReadStatus(CC1101_MARCSTATE) & 0x1F;
+  while(!radioIsTransmitting(state) && micros() - since < RADIO_TX_WAIT_US) {
+    delayMicroseconds(100);
+    state = ELECHOUSE_cc1101.SpiReadStatus(CC1101_MARCSTATE) & 0x1F;
+  }
+  if(radioIsTransmitting(state)) return true;
+  if(this->available()) ESP_LOGW(TAG, "CC1101 MARCSTATE=0x%02X, not TX", state);
+  ELECHOUSE_cc1101.setSidle();
+  return false;
 }
 void Transceiver::endTransmit() {
     if(this->available()) {

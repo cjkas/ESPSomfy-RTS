@@ -71,8 +71,27 @@ test('the radio section as the panel binds it, and back', () => {
     assert.equal(save.frequency, 433.42);
     // Only shown, never saved.
     assert.equal('radioInit' in save, false);
+    assert.equal('radioError' in save, false);
     assert.equal('fixedPins' in save, false);
     assert.equal('type' in save, false);
+});
+
+test('the radio banner says why the radio does not work', () => {
+    const why = 'The radio did not keep its settings';
+    assert.equal(ProtoViews.radioError(ProtoViews.radio(schema, { enabled: true, radioError: why })), why);
+    // A device that doesn't say why.
+    assert.equal(ProtoViews.radioError({ enabled: true, radioInit: false }), 'Radio Not Initialized');
+});
+
+test('a radio that works or is turned off has no banner', () => {
+    assert.equal(ProtoViews.radioError(ProtoViews.radio(schema, { enabled: true, radioInit: true })), '');
+    assert.equal(ProtoViews.radioError(ProtoViews.radio(schema, {})), '');
+});
+
+test('a radioState event clears the banner once the radio works again', () => {
+    const seen = (d) => ProtoViews.radioError(schema.fill(Object.assign({}, d), ['enabled', 'radioInit', 'radioError']));
+    assert.equal(seen({ enabled: true, radioError: 'x' }), 'x');
+    assert.equal(seen({ enabled: true, radioInit: true }), '');
 });
 
 function fakeDocument() {
