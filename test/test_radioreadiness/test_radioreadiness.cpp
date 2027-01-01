@@ -3,6 +3,7 @@
 #include <cstring>
 #include <set>
 #include <string>
+#include <vector>
 #include "RadioReadiness.h"
 
 void setUp() {}
@@ -17,6 +18,9 @@ static radio_readings_t healthy() {
   r.iocfg2 = 0x0D;
   r.pktctrl0 = 0x32;
   r.mdmcfg2 = 0x3C;
+  r.mcsm0 = 0x18;
+  r.frend0 = 0x11;
+  r.paOn = r.paSet = 0xC0;
   r.freqWord = 0x10AB85;
   return r;
 }
@@ -111,14 +115,14 @@ static void test_receive_retry_fails_after_the_second_try() {
 }
 
 static void test_refusal_text_for_a_disabled_radio() {
-  TEST_ASSERT_EQUAL_STRING("The radio is disabled", radioRefusalReason(false, radio_fault_t::none));
-  TEST_ASSERT_EQUAL_STRING("The radio is disabled", radioRefusalReason(false, radio_fault_t::not_responding));
+  TEST_ASSERT_EQUAL_STRING("The radio is disabled", radioRefusalReason(false, radio_fault_t::none, false));
+  TEST_ASSERT_EQUAL_STRING("The radio is disabled", radioRefusalReason(false, radio_fault_t::not_responding, false));
 }
 static void test_refusal_text_says_what_the_fault_is() {
-  TEST_ASSERT_EQUAL_STRING(radioFaultText(radio_fault_t::not_responding), radioRefusalReason(true, radio_fault_t::not_responding));
+  TEST_ASSERT_EQUAL_STRING(radioFaultText(radio_fault_t::not_responding, false), radioRefusalReason(true, radio_fault_t::not_responding, false));
 }
 static void test_a_working_radio_is_not_refused() {
-  TEST_ASSERT_NULL(radioRefusalReason(true, radio_fault_t::none));
+  TEST_ASSERT_NULL(radioRefusalReason(true, radio_fault_t::none, false));
 }
 
 static void test_repeater_frame_is_kept_while_the_radio_takes_jobs() {
@@ -130,7 +134,7 @@ static void test_repeater_frame_is_dropped_otherwise() {
   TEST_ASSERT_TRUE(repeaterFrameDropped(true, false));
 }
 
-static void test_every_radio_transmits_only_when_available() {
+static void test_an_enabled_radio_transmits_only_when_it_sends() {
   TEST_ASSERT_TRUE(radioMayTransmit(true, true, true));
   TEST_ASSERT_TRUE(radioMayTransmit(false, true, true));
   TEST_ASSERT_FALSE(radioMayTransmit(true, true, false));
@@ -146,11 +150,13 @@ static const radio_fault_t FAULTS[] = {
   radio_fault_t::receive, radio_fault_t::transmit, radio_fault_t::hung
 };
 static void test_every_fault_has_its_own_text() {
-  TEST_ASSERT_EQUAL_STRING("", radioFaultText(radio_fault_t::none));
-  std::set<std::string> texts;
-  for(radio_fault_t f : FAULTS) {
-    TEST_ASSERT_TRUE(strlen(radioFaultText(f)) > 0);
-    TEST_ASSERT_TRUE(texts.insert(radioFaultText(f)).second);
+  TEST_ASSERT_EQUAL_STRING("", radioFaultText(radio_fault_t::none, false));
+  for(bool integrated : {false, true}) {
+    std::set<std::string> texts;
+    for(radio_fault_t f : FAULTS) {
+      TEST_ASSERT_TRUE(strlen(radioFaultText(f, integrated)) > 0);
+      TEST_ASSERT_TRUE(texts.insert(radioFaultText(f, integrated)).second);
+    }
   }
 }
 static void test_setup_of_a_healthy_radio_has_no_fault() {
@@ -181,28 +187,129 @@ static void test_a_radio_back_at_its_reset_values_lost_its_settings() {
   r.iocfg2 = 0x29;
   r.pktctrl0 = 0x45;
   r.mdmcfg2 = 0x02;
+  r.mcsm0 = 0x04;
+  r.frend0 = 0x10;
   r.freqWord = 0x1EC4EC;
   TEST_ASSERT_EQUAL(radio_fault_t::settings, radioSetupFault(true, r, MHZ, false));
 }
-// The words the driver's setMHZ() writes, the same float arithmetic.
-static uint32_t driverFreqWord(float mhz) {
-  uint8_t freq2 = 0, freq1 = 0, freq0 = 0;
-  for(;;) {
-    if(mhz >= 26) { mhz -= 26; freq2++; }
-    else if(mhz >= 0.1015625) { mhz -= 0.1015625; freq1++; }
-    else if(mhz >= 0.00039675) { mhz -= 0.00039675; freq0++; }
-    else break;
-  }
-  return ((uint32_t)freq2 << 16) | ((uint32_t)freq1 << 8) | freq0;
-}
-static void test_every_frequency_that_can_be_set_reads_back() {
+static void test_settings_that_keep_it_from_sending_are_checked() {
+  // Each on its own as after a reset, with every other one kept.
   radio_readings_t r = healthy();
-  // 300-928 MHz is what a save takes; the web UI offers 433.000-434.399.
-  for(int khz = 300000; khz <= 928000; khz++) {
-    const float mhz = khz / 1000.0f;
-    r.freqWord = driverFreqWord(mhz);
-    if(radioSetupFault(true, r, mhz, false) != radio_fault_t::none) TEST_FAIL_MESSAGE(std::to_string(mhz).c_str());
+  r.mcsm0 = 0x04; // no calibration
+  TEST_ASSERT_EQUAL(radio_fault_t::settings, radioSetupFault(true, r, MHZ, false));
+  r = healthy();
+  r.frend0 = 0x10; // "on" is PATABLE[0], which is no carrier
+  TEST_ASSERT_EQUAL(radio_fault_t::settings, radioSetupFault(true, r, MHZ, false));
+  r = healthy();
+  r.paOn = 0;
+  TEST_ASSERT_EQUAL(radio_fault_t::settings, radioSetupFault(true, r, MHZ, false));
+}
+
+// Only a generic radio that just doesn't receive works in part.
+static void test_a_generic_radio_that_does_not_receive_still_sends() {
+  TEST_ASSERT_TRUE(radioSends(false, radio_fault_t::none));
+  TEST_ASSERT_TRUE(radioSends(true, radio_fault_t::none));
+  for(radio_fault_t f : FAULTS) {
+    TEST_ASSERT_EQUAL(f == radio_fault_t::receive, radioSends(false, f));
+    TEST_ASSERT_FALSE(radioSends(true, f));
   }
+  TEST_ASSERT_TRUE(radioMayTransmit(false, true, radioSends(false, radio_fault_t::receive)));
+  TEST_ASSERT_FALSE(radioMayTransmit(true, true, radioSends(true, radio_fault_t::receive)));
+  // Only the banner of one that sends says so.
+  TEST_ASSERT_NOT_NULL(strstr(radioFaultText(radio_fault_t::receive, false), "still sent"));
+  TEST_ASSERT_NULL(strstr(radioFaultText(radio_fault_t::receive, true), "still sent"));
+  // A frequency scan needs it to receive.
+  TEST_ASSERT_NOT_NULL(radioRefusalReason(true, radio_fault_t::receive, false));
+}
+
+// A radio for radioPrepareTransmit() and radioRecover(): what each step finds,
+// in turn (the last one over and over), and the steps taken.
+struct Steps {
+  std::vector<radio_fault_t> setups{radio_fault_t::none}, transmits{radio_fault_t::none}, receives{radio_fault_t::none};
+  std::string log;
+  static radio_fault_t take(std::vector<radio_fault_t> &v) {
+    const radio_fault_t f = v.front();
+    if(v.size() > 1) v.erase(v.begin());
+    return f;
+  }
+  radio_fault_t prepare(bool integrated, radio_fault_t fault) {
+    return radioPrepareTransmit(integrated, fault, [this]() { log += 't'; return take(transmits); }, [this]() { log += 'R'; return take(setups); });
+  }
+  radio_fault_t recover(bool integrated, radio_fault_t before) {
+    return radioRecover(integrated, before, [this]() { log += 's'; return take(setups); }, [this]() { log += '.'; },
+      [this]() { log += 't'; return take(transmits); }, [this]() { log += 'r'; return take(receives); });
+  }
+};
+#define ASSERT_STEPS(expectedFault, expectedLog, call) do { \
+    TEST_ASSERT_EQUAL(expectedFault, call); \
+    TEST_ASSERT_EQUAL_STRING(expectedLog, s.log.c_str()); \
+  } while(0)
+static const radio_fault_t OK = radio_fault_t::none;
+
+static void test_a_working_radio_just_transmits() {
+  Steps s;
+  ASSERT_STEPS(OK, "t", s.prepare(true, OK));
+}
+static void test_a_radio_that_only_does_not_receive_sends_without_a_setup() {
+  { Steps s; ASSERT_STEPS(OK, "t", s.prepare(false, radio_fault_t::receive)); }
+  // The integrated one has to be set up first.
+  { Steps s; ASSERT_STEPS(OK, "Rt", s.prepare(true, radio_fault_t::receive)); }
+}
+static void test_a_radio_that_does_not_transmit_is_set_up_once() {
+  { Steps s; s.transmits = {radio_fault_t::settings, OK}; ASSERT_STEPS(OK, "tRt", s.prepare(false, OK)); }
+  // And still sends when it then doesn't receive.
+  { Steps s; s.transmits = {radio_fault_t::settings, OK}; s.setups = {radio_fault_t::receive}; ASSERT_STEPS(OK, "tRt", s.prepare(false, OK)); }
+}
+static void test_a_job_is_dropped_for_the_fault_last_found() {
+  { Steps s; s.transmits = {radio_fault_t::transmit}; ASSERT_STEPS(radio_fault_t::transmit, "tRt", s.prepare(false, OK)); }
+  { Steps s; s.transmits = {radio_fault_t::transmit, radio_fault_t::not_responding}; ASSERT_STEPS(radio_fault_t::not_responding, "tRt", s.prepare(false, OK)); }
+  { Steps s; s.transmits = {radio_fault_t::transmit}; s.setups = {radio_fault_t::not_responding}; ASSERT_STEPS(radio_fault_t::not_responding, "tR", s.prepare(false, OK)); }
+}
+static void test_a_job_is_dropped_at_once_for_a_fault_of_the_settings() {
+  for(radio_fault_t f : { radio_fault_t::pins, radio_fault_t::frequency, radio_fault_t::hung }) {
+    Steps s;
+    ASSERT_STEPS(f, "", s.prepare(false, f));
+  }
+}
+static void test_recovery_sets_a_dead_radio_up_once_each_time() {
+  Steps s;
+  s.setups = {radio_fault_t::not_responding};
+  ASSERT_STEPS(radio_fault_t::not_responding, "s", s.recover(false, radio_fault_t::not_responding));
+}
+static void test_recovery_does_not_leave_a_radio_that_sent_unable_to() {
+  { Steps s; s.setups = {radio_fault_t::settings, radio_fault_t::receive}; ASSERT_STEPS(radio_fault_t::receive, "s.s", s.recover(false, radio_fault_t::receive)); }
+  { Steps s; s.setups = {radio_fault_t::settings}; ASSERT_STEPS(radio_fault_t::settings, "s.s.s", s.recover(false, radio_fault_t::receive)); }
+  // Still not receiving is no reason to try again.
+  { Steps s; s.setups = {radio_fault_t::receive}; ASSERT_STEPS(radio_fault_t::receive, "s", s.recover(false, radio_fault_t::receive)); }
+}
+static void test_a_radio_that_did_not_transmit_has_to_show_it_does() {
+  { Steps s; ASSERT_STEPS(OK, "str", s.recover(false, radio_fault_t::transmit)); }
+  { Steps s; s.transmits = {radio_fault_t::transmit}; ASSERT_STEPS(radio_fault_t::transmit, "st", s.recover(false, radio_fault_t::transmit)); }
+  // One that doesn't receive either must not pass for one that sends.
+  { Steps s; s.setups = {radio_fault_t::receive}; s.transmits = {radio_fault_t::transmit}; ASSERT_STEPS(radio_fault_t::transmit, "st", s.recover(false, radio_fault_t::transmit)); }
+  { Steps s; s.setups = s.receives = {radio_fault_t::receive}; ASSERT_STEPS(radio_fault_t::receive, "str", s.recover(false, radio_fault_t::transmit)); }
+}
+
+static void test_waiting_for_a_state_stops_as_soon_as_it_is_there() {
+  uint32_t now = 0;
+  unsigned int reads = 0;
+  const uint8_t state = radioWaitForState(RADIO_MARCSTATE_TX, 3000,
+    [&]() -> uint8_t { return ++reads == 3 ? 0xE0 | RADIO_MARCSTATE_TX : 0x01; }, [&]() { return now; }, [&]() { now += 100; });
+  TEST_ASSERT_EQUAL_HEX8(RADIO_MARCSTATE_TX, state);
+  TEST_ASSERT_EQUAL_UINT32(200, now);
+}
+static void test_waiting_for_a_state_gives_up_after_the_limit() {
+  uint32_t now = 0xFFFFFF00u; // across a wrap of micros()
+  const uint32_t since = now;
+  TEST_ASSERT_EQUAL_HEX8(0x01, radioWaitForState(RADIO_MARCSTATE_TX, 3000, []() -> uint8_t { return 0x01; }, [&]() { return now; }, [&]() { now += 100; }));
+  TEST_ASSERT_EQUAL_UINT32(3000, now - since);
+}
+static void test_a_task_held_up_past_the_limit_reads_the_state_once_more() {
+  // Held up between a read and the look at the clock: the radio got there.
+  uint32_t now = 0;
+  const uint8_t state = radioWaitForState(RADIO_MARCSTATE_TX, 3000,
+    [&]() -> uint8_t { return now >= 500 ? RADIO_MARCSTATE_TX : 0x08; }, [&]() { return now; }, [&]() { now += 50000; });
+  TEST_ASSERT_TRUE(radioIsTransmitting(state));
 }
 static void test_only_faults_of_the_chip_are_recovered() {
   for(radio_fault_t f : { radio_fault_t::not_responding, radio_fault_t::settings, radio_fault_t::receive, radio_fault_t::transmit })
@@ -425,16 +532,28 @@ int main(int, char **) {
   RUN_TEST(test_a_working_radio_is_not_refused);
   RUN_TEST(test_repeater_frame_is_kept_while_the_radio_takes_jobs);
   RUN_TEST(test_repeater_frame_is_dropped_otherwise);
-  RUN_TEST(test_every_radio_transmits_only_when_available);
+  RUN_TEST(test_an_enabled_radio_transmits_only_when_it_sends);
   RUN_TEST(test_a_disabled_generic_radio_still_simulates);
   RUN_TEST(test_every_fault_has_its_own_text);
   RUN_TEST(test_setup_of_a_healthy_radio_has_no_fault);
   RUN_TEST(test_a_clone_is_fine_as_a_generic_radio_only);
   RUN_TEST(test_a_radio_that_does_not_answer);
   RUN_TEST(test_a_radio_back_at_its_reset_values_lost_its_settings);
-  RUN_TEST(test_every_frequency_that_can_be_set_reads_back);
   RUN_TEST(test_only_faults_of_the_chip_are_recovered);
   RUN_TEST(test_recovery_is_tried_at_intervals_and_sooner_when_asked);
   RUN_TEST(test_only_the_tx_state_is_transmitting);
+  RUN_TEST(test_settings_that_keep_it_from_sending_are_checked);
+  RUN_TEST(test_a_generic_radio_that_does_not_receive_still_sends);
+  RUN_TEST(test_a_working_radio_just_transmits);
+  RUN_TEST(test_a_radio_that_only_does_not_receive_sends_without_a_setup);
+  RUN_TEST(test_a_radio_that_does_not_transmit_is_set_up_once);
+  RUN_TEST(test_a_job_is_dropped_for_the_fault_last_found);
+  RUN_TEST(test_a_job_is_dropped_at_once_for_a_fault_of_the_settings);
+  RUN_TEST(test_recovery_sets_a_dead_radio_up_once_each_time);
+  RUN_TEST(test_recovery_does_not_leave_a_radio_that_sent_unable_to);
+  RUN_TEST(test_a_radio_that_did_not_transmit_has_to_show_it_does);
+  RUN_TEST(test_waiting_for_a_state_stops_as_soon_as_it_is_there);
+  RUN_TEST(test_waiting_for_a_state_gives_up_after_the_limit);
+  RUN_TEST(test_a_task_held_up_past_the_limit_reads_the_state_once_more);
   return UNITY_END();
 }

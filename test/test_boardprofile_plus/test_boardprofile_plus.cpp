@@ -144,7 +144,7 @@ static void test_a_second_begin_does_nothing() {
 // --- radio bring-up ---
 
 static void test_prepare_releases_spi_before_it_probes_the_pads() {
-  TEST_ASSERT_TRUE(BoardProfile::prepareRadio(433.42f));
+  TEST_ASSERT_TRUE(BoardProfile::prepareRadio());
   const int end = firstEvent(E::SpiEnd, 0);
   TEST_ASSERT_TRUE(end >= 0);
   for(uint8_t pin : {BoardProfile::sck, BoardProfile::mosi, BoardProfile::miso})
@@ -161,29 +161,19 @@ static void test_prepare_releases_spi_before_it_probes_the_pads() {
   TEST_ASSERT_EQUAL(12, SPI.cs);
 }
 static void test_prepare_can_run_again_on_a_running_bus() {
-  TEST_ASSERT_TRUE(BoardProfile::prepareRadio(433.42f));
-  TEST_ASSERT_TRUE(BoardProfile::prepareRadio(433.42f));
+  TEST_ASSERT_TRUE(BoardProfile::prepareRadio());
+  TEST_ASSERT_TRUE(BoardProfile::prepareRadio());
   TEST_ASSERT_EQUAL_UINT(2, SPI.begins);
   TEST_ASSERT_EQUAL_UINT(2, SPI.ends);
   TEST_ASSERT_TRUE(SPI.active);
 }
-static void test_prepare_refuses_a_frequency_outside_the_433_band() {
-  TEST_ASSERT_FALSE(BoardProfile::prepareRadio(868.0f));
-  TEST_ASSERT_FALSE(BoardProfile::prepareRadio(386.9f));
-  TEST_ASSERT_FALSE(BoardProfile::prepareRadio(464.1f));
-  TEST_ASSERT_FALSE(BoardProfile::prepareRadio(0.0f));
-  TEST_ASSERT_FALSE(BoardProfile::prepareRadio(NAN));
-  TEST_ASSERT_TRUE(BoardProfile::prepareRadio(387.0f));
-  TEST_ASSERT_TRUE(BoardProfile::prepareRadio(464.0f));
-}
-static void test_a_rejected_frequency_leaves_the_bus_alone() {
-  BoardProfile::prepareRadio(868.0f);
-  TEST_ASSERT_EQUAL_UINT(0, stubGpioLog.size());
-  TEST_ASSERT_EQUAL_UINT(0, SPI.begins);
+static void test_only_the_433_band_is_usable() {
+  for(float mhz : {868.0f, 386.9f, 464.1f, 0.0f, NAN}) TEST_ASSERT_FALSE(BoardProfile::frequencyUsable(mhz));
+  for(float mhz : {387.0f, 433.42f, 464.0f}) TEST_ASSERT_TRUE(BoardProfile::frequencyUsable(mhz));
 }
 static void test_prepare_fails_fast_when_the_radio_holds_miso_high() {
   stubPinReadOverride[BoardProfile::miso] = HIGH;
-  TEST_ASSERT_FALSE(BoardProfile::prepareRadio(433.42f));
+  TEST_ASSERT_FALSE(BoardProfile::prepareRadio());
   TEST_ASSERT_TRUE(stubMillis <= 25); // not a hang inside the radio driver
   TEST_ASSERT_EQUAL(HIGH, stubPinLevel[BoardProfile::cs]);
   TEST_ASSERT_FALSE(SPI.active);
@@ -191,9 +181,9 @@ static void test_prepare_fails_fast_when_the_radio_holds_miso_high() {
 }
 static void test_a_retry_after_a_fault_does_not_power_cycle_the_board() {
   stubPinReadOverride[BoardProfile::miso] = HIGH;
-  TEST_ASSERT_FALSE(BoardProfile::prepareRadio(433.42f));
+  TEST_ASSERT_FALSE(BoardProfile::prepareRadio());
   stubPinReadOverride[BoardProfile::miso] = -1;
-  TEST_ASSERT_TRUE(BoardProfile::prepareRadio(433.42f));
+  TEST_ASSERT_TRUE(BoardProfile::prepareRadio());
   TEST_ASSERT_EQUAL_UINT(0, countEvents(E::Level, BoardProfile::power, HIGH));
   TEST_ASSERT_EQUAL_UINT(0, countEvents(E::Level, BoardProfile::power, LOW));
 }
@@ -213,8 +203,7 @@ int main(int, char **) {
   RUN_TEST(test_radio_shades_have_no_gpio_outputs);
   RUN_TEST(test_prepare_releases_spi_before_it_probes_the_pads);
   RUN_TEST(test_prepare_can_run_again_on_a_running_bus);
-  RUN_TEST(test_prepare_refuses_a_frequency_outside_the_433_band);
-  RUN_TEST(test_a_rejected_frequency_leaves_the_bus_alone);
+  RUN_TEST(test_only_the_433_band_is_usable);
   RUN_TEST(test_prepare_fails_fast_when_the_radio_holds_miso_high);
   RUN_TEST(test_a_retry_after_a_fault_does_not_power_cycle_the_board);
   return UNITY_END();

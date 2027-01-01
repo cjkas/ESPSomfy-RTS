@@ -110,7 +110,7 @@ static void writeSettings(ProtoWriter &w, settings_section_t section) {
       w.add(proto_field_t::txPower, cfg.txPower);
       w.add(proto_field_t::noiseDetection, cfg.noiseDetection);
       w.add(proto_field_t::radioInit, cfg.radioInit);
-      w.add(proto_field_t::radioError, radioFaultText(somfy.transceiver.fault()));
+      w.add(proto_field_t::radioError, radioFaultText(somfy.transceiver.fault(), BoardProfile::integratedRadio));
       writeRadioBoardFields(w, BoardProfile::integratedRadio);
       break;
     }
@@ -245,11 +245,12 @@ void runDeviceOp(const loop_item_t &item) {
       protoSocket.endReply(item.replyTo);
       break;
     case proto_type_t::beginFrequencyScan:
-      if(const char *why = radioRefusalReason(somfy.transceiver.config.enabled, somfy.transceiver.fault())) {
-        protoSocket.replyRefused(item.replyTo, proto_error_t::radioUnavailable, why);
+      if(!somfy.transceiver.beginFrequencyScan()) {
+        const char *why = radioRefusalReason(somfy.transceiver.config.enabled, somfy.transceiver.fault(), BoardProfile::integratedRadio);
+        // No reason left: the radio was just set up again.
+        protoSocket.replyRefused(item.replyTo, proto_error_t::radioUnavailable, why ? why : "The radio was busy, try again");
         break;
       }
-      somfy.transceiver.beginFrequencyScan();
       protoSocket.beginReply(item.replyTo);
       protoSocket.endReply(item.replyTo);
       break;

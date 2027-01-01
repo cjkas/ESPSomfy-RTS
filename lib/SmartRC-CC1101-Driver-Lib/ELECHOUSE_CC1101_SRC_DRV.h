@@ -135,6 +135,8 @@ public:
   // access is skipped and reads return 0.
   bool failed(void);
   void clearFailed(void);
+  // ESPSomfy-RTS: the PATABLE entry setPA() last chose for "on" in ASK/OOK.
+  byte paOn(void);
   void Init(void);
   byte SpiReadStatus(byte addr);
   void setSpiPin(byte sck, byte miso, byte mosi, byte ss);

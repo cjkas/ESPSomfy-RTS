@@ -26,10 +26,10 @@ Drops every waiting job (each gets a *dropped* event) and stops the job on air a
 Stops the radio taking jobs for a reason (frequency scan, OTA). Suspending flushes; while suspended, new jobs are refused.
 
 **Job outcome**
-Every job we submit gets exactly one *started* event, unless it is dropped before going on air, by a flush or because the radio does not transmit. It then ends with exactly one of *finished* (every frame went on air), *aborted* (cut short) or *dropped* (never went on air).
+Every job we submit gets exactly one *started* event, unless it is dropped before going on air, by a flush or because the radio does not transmit. It then ends with exactly one of *finished* (every frame went on air), *aborted* (cut short) or *dropped* (never went on air). A job dropped because the radio does not transmit takes the waiting jobs of its remote with it, and those for a shade that missed one: a motor that missed an Up would take the My after it as go to your favorite.
 
 **Radio fault**
-Why the radio can't be used: it doesn't answer, lost its settings, won't transmit, and so on. While there is one, jobs are refused, so they use up no rolling codes. Most faults are *recoverable*: the radio task sets the radio up again every 30 seconds, and sooner after a refused command.
+Why the radio can't be used: it doesn't answer, lost its settings, won't transmit, and so on. While there is one, jobs are refused, so they use up no rolling codes. The exception is a generic radio that only doesn't receive: it still sends. Most faults are *recoverable*: the radio task sets the radio up again every 30 seconds, and sooner after a refused or dropped command.
 
 **Rolling code**
 The per-remote counter in every Somfy frame. A motor ignores any frame whose code is not newer than the last one it accepted, so a remote's frames must go on air in the order their codes were assigned.

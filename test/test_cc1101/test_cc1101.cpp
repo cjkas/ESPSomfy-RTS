@@ -1,7 +1,12 @@
 // The CC1101 driver's time limits: a chip that doesn't answer never hangs the
-// caller, and costs one wait, not one for each register.
+// caller, and costs one wait, not one for each register.  And what the setup
+// writes reads back as it should, whatever the radio is set to, unless the chip
+// was reset meanwhile.
 #include <unity.h>
+#include <cstring>
+#include <string>
 #include "../../lib/SmartRC-CC1101-Driver-Lib/ELECHOUSE_CC1101_SRC_DRV.cpp"
+#include "../../src/RadioSetup.cpp"
 
 static const uint8_t SCK_ = 18, MISO_ = 19, MOSI_ = 23, CS_ = 5;
 // The driver's limit, plus the steps the stub clock takes around it.
@@ -72,6 +77,141 @@ static void test_a_setup_with_a_chip_resets_it_and_writes_its_registers() {
   TEST_ASSERT_FALSE(SPI.active);
 }
 
+// A CC1101 as far as its registers go.  The driver begins the SPI anew for each
+// access, so that is where CS goes low.
+static struct {
+  uint8_t reg[0x2F];
+  uint8_t pa[8];
+  unsigned int begins;   // the access the header below is of
+  uint8_t header;
+  uint8_t at;            // next register or PATABLE entry
+  unsigned int writes;   // accesses that wrote a register or the PATABLE
+  unsigned int resetAt;  // the reset comes before this write, 0 for never
+} chip;
+static void resetChip() {
+  memset(chip.reg, 0, sizeof(chip.reg));
+  memset(chip.pa, 0, sizeof(chip.pa));
+  chip.reg[CC1101_IOCFG2] = 0x29;
+  chip.reg[CC1101_IOCFG0] = 0x3F;
+  chip.reg[CC1101_PKTCTRL0] = 0x45;
+  chip.reg[CC1101_FREQ2] = 0x1E;
+  chip.reg[CC1101_FREQ1] = 0xC4;
+  chip.reg[CC1101_FREQ0] = 0xEC;
+  chip.reg[CC1101_MDMCFG2] = 0x02;
+  chip.reg[CC1101_MCSM0] = 0x04;
+  chip.reg[CC1101_FREND0] = 0x10;
+  chip.pa[0] = 0xC6;
+}
+static uint8_t chipTransfer(uint8_t v) {
+  const bool first = SPI.begins != chip.begins;
+  if(first) {
+    chip.begins = SPI.begins;
+    chip.header = v;
+    chip.at = v & 0x3F;
+    if(chip.at == CC1101_PATABLE) chip.at = 0;
+    const bool writes = !(v & 0x80) && ((v & 0x3F) < 0x2F || (v & 0x3F) == CC1101_PATABLE);
+    if(writes && ++chip.writes == chip.resetAt) resetChip();
+    if(v == CC1101_SRES) resetChip();
+    return 0;
+  }
+  const uint8_t addr = chip.header & 0x3F;
+  const bool read = chip.header & 0x80, burst = chip.header & 0x40;
+  uint8_t *at;
+  if(addr == CC1101_PATABLE) at = &chip.pa[chip.at++ & 7];
+  else if(addr < 0x2F) at = &chip.reg[burst && !read ? chip.at++ : addr];
+  else return read && burst && v == 0 && addr == (CC1101_VERSION & 0x3F) ? 0x14 : 0;
+  if(!read) *at = v;
+  return *at;
+}
+static void putChip(unsigned int resetAt = 0) {
+  SPI = StubSPI();
+  SPI.chip = chipTransfer;
+  stubGpioLog.clear();
+  chip.begins = chip.writes = 0;
+  chip.resetAt = resetAt;
+  ELECHOUSE_cc1101.clearFailed();
+}
+static radio_fault_t setupFault(float mhz) {
+  return radioSetupFault(!ELECHOUSE_cc1101.failed(), readRadio(), mhz, true);
+}
+static const float MHZ = 433.42f;
+
+static void test_a_setup_reads_back_as_written() {
+  putChip();
+  writeRadioSettings(MHZ, 99.97f, 47.60f, 10);
+  TEST_ASSERT_EQUAL_HEX8(0x18, chip.reg[CC1101_MCSM0]);
+  TEST_ASSERT_EQUAL_HEX8(0x11, chip.reg[CC1101_FREND0]);
+  TEST_ASSERT_EQUAL_HEX8(0xC0, chip.pa[1]);
+  TEST_ASSERT_EQUAL_HEX8(0xC0, readRadio().paOn);
+  TEST_ASSERT_EQUAL(radio_fault_t::none, setupFault(MHZ));
+}
+static void test_every_power_and_band_reads_back() {
+  // Each after the last one, as a save does, with a scan at 433 MHz between.
+  for(float mhz : {300.0f, 340.0f, 360.0f, 390.0f, 433.42f, 500.0f, 800.0f, 868.3f, 899.995f, 915.0f, 928.0f}) {
+    for(int power = -128; power <= 127; power++) {
+      putChip();
+      writeRadioSettings(mhz, 99.97f, 47.60f, power);
+      TEST_ASSERT_EQUAL_MESSAGE(radio_fault_t::none, setupFault(mhz), std::to_string(mhz).c_str());
+      ELECHOUSE_cc1101.setMHZ(433.0f);
+    }
+  }
+}
+static void test_every_bandwidth_and_deviation_reads_back() {
+  for(float bw = 58.03f; bw <= 812.5f; bw += 7.0f) {
+    for(float dev : {1.58f, 47.60f, 380.85f}) {
+      putChip();
+      writeRadioSettings(MHZ, bw, dev, 10);
+      TEST_ASSERT_EQUAL(radio_fault_t::none, setupFault(MHZ));
+    }
+  }
+}
+static void test_every_frequency_that_can_be_set_reads_back() {
+  putChip();
+  writeRadioSettings(MHZ, 99.97f, 47.60f, 10);
+  // 300-928 MHz is what a save takes; the web UI offers 433.000-434.399.
+  for(int khz = 300000; khz <= 928000; khz++) {
+    const float mhz = khz / 1000.0f;
+    SPI.sent.clear();
+    stubGpioLog.clear();
+    ELECHOUSE_cc1101.setMHZ(mhz);
+    if(setupFault(mhz) != radio_fault_t::none) TEST_FAIL_MESSAGE(std::to_string(mhz).c_str());
+  }
+}
+static void test_a_reset_after_the_setup_is_found() {
+  putChip();
+  writeRadioSettings(MHZ, 99.97f, 47.60f, 10);
+  resetChip();
+  TEST_ASSERT_EQUAL(radio_fault_t::settings, setupFault(MHZ));
+}
+static void test_a_reset_during_the_setup_is_found() {
+  putChip();
+  writeRadioSettings(MHZ, 99.97f, 47.60f, 10);
+  const unsigned int writes = chip.writes;
+  // The settings checked, as a whole setup leaves them.
+  const radio_readings_t whole = readRadio();
+  unsigned int found = 0;
+  for(unsigned int at = 1; at <= writes; at++) {
+    putChip(at);
+    writeRadioSettings(MHZ, 99.97f, 47.60f, 10);
+    const radio_readings_t r = readRadio();
+    const bool kept = r.iocfg0 == whole.iocfg0 && r.iocfg2 == whole.iocfg2 && r.pktctrl0 == whole.pktctrl0 && r.mcsm0 == whole.mcsm0 &&
+      r.frend0 == whole.frend0 && r.paOn == whole.paOn && r.freqWord == whole.freqWord;
+    if(kept) continue; // early enough that the rest was written again
+    found++;
+    TEST_ASSERT_EQUAL_MESSAGE(radio_fault_t::settings, setupFault(MHZ), std::to_string(at).c_str());
+  }
+  TEST_ASSERT_TRUE(found > 20);
+  // Right after Init(): all that is lost for good is what only Init() writes.
+  putChip();
+  ELECHOUSE_cc1101.Init();
+  const unsigned int init = chip.writes;
+  putChip(init + 1);
+  writeRadioSettings(MHZ, 99.97f, 47.60f, 10);
+  TEST_ASSERT_EQUAL_HEX8(0x0D, chip.reg[CC1101_IOCFG0]);
+  TEST_ASSERT_EQUAL_HEX8(0x04, chip.reg[CC1101_MCSM0]);
+  TEST_ASSERT_EQUAL(radio_fault_t::settings, setupFault(MHZ));
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_a_chip_that_answers_is_read);
@@ -79,5 +219,11 @@ int main(int, char **) {
   RUN_TEST(test_a_whole_setup_without_a_chip_waits_once);
   RUN_TEST(test_every_access_is_skipped_until_the_failure_is_cleared);
   RUN_TEST(test_a_setup_with_a_chip_resets_it_and_writes_its_registers);
+  RUN_TEST(test_a_setup_reads_back_as_written);
+  RUN_TEST(test_every_power_and_band_reads_back);
+  RUN_TEST(test_every_bandwidth_and_deviation_reads_back);
+  RUN_TEST(test_every_frequency_that_can_be_set_reads_back);
+  RUN_TEST(test_a_reset_after_the_setup_is_found);
+  RUN_TEST(test_a_reset_during_the_setup_is_found);
   return UNITY_END();
 }

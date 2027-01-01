@@ -7,7 +7,11 @@ float radioFrequencyMHz(uint32_t freqWord) {
 bool radioSettingsKept(const radio_readings_t &r, float requestedMHz) {
   const float actual = radioFrequencyMHz(r.freqWord);
   return r.iocfg0 == 0x0D && r.iocfg2 == 0x0D && (r.pktctrl0 & 0x30) == 0x30 &&
-    (r.mdmcfg2 & 0x70) == 0x30 && actual > requestedMHz - 0.01f && actual < requestedMHz + 0.01f;
+    (r.mdmcfg2 & 0x70) == 0x30 &&
+    // FS_AUTOCAL from idle, PA_POWER 1 and the power of "on".  After a reset the
+    // radio doesn't calibrate and "on" is no carrier.
+    (r.mcsm0 & 0x30) == 0x10 && (r.frend0 & 0x07) == 0x01 && r.paOn == r.paSet &&
+    actual > requestedMHz - 0.01f && actual < requestedMHz + 0.01f;
 }
 
 static bool isCC1101(const radio_readings_t &r) { return r.partnum == 0 && r.version != 0 && r.version != 0xFF; }
@@ -16,13 +20,15 @@ bool radioRegistersReady(const radio_readings_t &r, float requestedMHz) {
   return isCC1101(r) && radioSettingsKept(r, requestedMHz);
 }
 
-const char *radioFaultText(radio_fault_t fault) {
+const char *radioFaultText(radio_fault_t fault, bool integratedRadio) {
   switch(fault) {
     case radio_fault_t::pins: return "The radio is on a pin this chip can't use: pick another pin";
     case radio_fault_t::frequency: return "This board's radio can't use the frequency set";
     case radio_fault_t::not_responding: return "The radio is not responding: check its wiring and power";
     case radio_fault_t::settings: return "The radio did not keep its settings";
-    case radio_fault_t::receive: return "The radio does not switch to receiving";
+    case radio_fault_t::receive: return radioSends(integratedRadio, fault) ?
+      "The radio does not switch to receiving: commands are still sent, but remotes are not heard" :
+      "The radio does not switch to receiving";
     case radio_fault_t::transmit: return "The radio does not switch to transmitting";
     case radio_fault_t::hung: return "The radio setup was interrupted on the last boots: save the radio settings to try again";
     default: return "";
@@ -44,6 +50,10 @@ radio_fault_t radioSetupFault(bool answered, const radio_readings_t &r, float re
 bool radioFaultRecoverable(radio_fault_t fault) {
   return fault == radio_fault_t::not_responding || fault == radio_fault_t::settings ||
     fault == radio_fault_t::receive || fault == radio_fault_t::transmit;
+}
+
+bool radioSends(bool integratedRadio, radio_fault_t fault) {
+  return fault == radio_fault_t::none || (fault == radio_fault_t::receive && !integratedRadio);
 }
 
 uint32_t radioRecoveryWait(radio_fault_t fault, bool asked, uint32_t sinceLast) {
@@ -69,13 +79,13 @@ radio_init_step_t radioInitStep(bool lastCompleted, uint8_t hangs, uint8_t maxTr
   return step;
 }
 
-bool radioMayTransmit(bool integratedRadio, bool enabled, bool radioAvailable) {
-  return radioAvailable || (!integratedRadio && !enabled);
+bool radioMayTransmit(bool integratedRadio, bool enabled, bool sends) {
+  return sends || (!integratedRadio && !enabled);
 }
 
-const char *radioRefusalReason(bool enabled, radio_fault_t fault) {
+const char *radioRefusalReason(bool enabled, radio_fault_t fault, bool integratedRadio) {
   if(!enabled) return "The radio is disabled";
-  return fault == radio_fault_t::none ? nullptr : radioFaultText(fault);
+  return fault == radio_fault_t::none ? nullptr : radioFaultText(fault, integratedRadio);
 }
 
 bool repeaterFrameDropped(bool txSuspended, bool mayTransmit) { return txSuspended || !mayTransmit; }

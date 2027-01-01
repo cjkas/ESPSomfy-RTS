@@ -101,6 +101,20 @@ void RadioScheduler::drop(uint32_t ticket, uint32_t now) {
   if(ticket == 0 || ticket != this->taken) return;
   this->post(tx_event_t::dropped, this->takenJob, now);
   this->taken = 0;
+  uint32_t missed = this->takenJob.shades;
+  uint8_t kept = 0;
+  for(uint8_t i = 0; i < this->count; i++) {
+    const somfy_tx_job_t &job = this->jobs[i];
+    if(job.repeater == this->takenJob.repeater &&
+      (job.frame.remoteAddress == this->takenJob.frame.remoteAddress || (job.shades & missed))) {
+      this->post(tx_event_t::dropped, job, now);
+      missed |= job.shades;
+      continue;
+    }
+    if(kept != i) this->jobs[kept] = job;
+    kept++;
+  }
+  this->count = kept;
 }
 bool RadioScheduler::keepSending(uint32_t ticket) const {
   return ticket != 0 && ticket == this->taken && !this->takenFlushed;

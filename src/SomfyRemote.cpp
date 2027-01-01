@@ -109,6 +109,7 @@ bool SomfyRemote::repeatFrame(uint8_t repeat) {
   }
   somfy_tx_job_t job;
   encodeRepeatJob(job, this->lastFrame, repeat);
+  job.shades = somfy.shadesHearing(this->getRemoteAddress());
   if(!somfy.transceiver.submitTx(job)) return false;
   noteRepeatQueued(this->lastFrame, job);
   //somfy.processFrame(this->lastFrame, true);

@@ -165,6 +165,7 @@ void ELECHOUSE_CC1101::SpiFail(void)
 }
 bool ELECHOUSE_CC1101::failed(void) { return spiFailed; }
 void ELECHOUSE_CC1101::clearFailed(void) { spiFailed = false; }
+byte ELECHOUSE_CC1101::paOn(void) { return PA_TABLE[1]; }
 /****************************************************************
 *FUNCTION NAME:SpiEnd
 *FUNCTION     :spi communication disable

@@ -83,6 +83,11 @@ test('the radio banner says why the radio does not work', () => {
     assert.equal(ProtoViews.radioError({ enabled: true, radioInit: false }), 'Radio Not Initialized');
 });
 
+test('a radio that only does not receive has a banner, though it sends', () => {
+    const why = 'The radio does not switch to receiving: commands are still sent, but remotes are not heard';
+    assert.equal(ProtoViews.radioError(ProtoViews.radio(schema, { enabled: true, radioError: why })), why);
+});
+
 test('a radio that works or is turned off has no banner', () => {
     assert.equal(ProtoViews.radioError(ProtoViews.radio(schema, { enabled: true, radioInit: true })), '');
     assert.equal(ProtoViews.radioError(ProtoViews.radio(schema, {})), '');

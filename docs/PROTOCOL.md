@@ -145,7 +145,7 @@ The settings are in five sections. `getSettings` and `saveSettings` name one in 
 | `security` | `securityType`, `username`, `password`, `pin` | `/getSecurity`, `/saveSecurity` |
 | `radio` | `bitLength`, `proto`, `enabled`, `TXPin`, `RXPin`, `SCKPin`, `MOSIPin`, `MISOPin`, `CSNPin`, `frequency`, `rxBandwidth`, `deviation`, `txPower`, `noiseDetection` | `/getRadio`, `/saveRadio` |
 
-- **Reading.** `getSettings` replies with the section's fields. A secret is never sent: `hasPassphrase`, `hasPassword` and `hasPin` say whether one is set. `network` also has `hasEthernet`, and has the Ethernet fields only on a device with Ethernet. `radio` also has `radioInit`, whether the radio is set up and works, `radioError`, why it doesn't, for people (left out when it works or is disabled), and `fixedPins` where the radio is wired to the board (the LILYGO T-Embed CC1101), left out on every other build. `fixedPins` means the six pins in the section are the board's and a client should show them as read-only: a save of other pins is applied with the board's pins and still replies as saved. Older clients and Home Assistant ignore the field.
+- **Reading.** `getSettings` replies with the section's fields. A secret is never sent: `hasPassphrase`, `hasPassword` and `hasPin` say whether one is set. `network` also has `hasEthernet`, and has the Ethernet fields only on a device with Ethernet. `radio` also has `radioInit`, whether the radio is set up and works, `radioError`, why it doesn't, for people (left out when it works or is disabled; a radio that only doesn't receive has one too, but still takes commands unless it is wired to the board), and `fixedPins` where the radio is wired to the board (the LILYGO T-Embed CC1101), left out on every other build. `fixedPins` means the six pins in the section are the board's and a client should show them as read-only: a save of other pins is applied with the board's pins and still replies as saved. Older clients and Home Assistant ignore the field.
 - `connMode` is the connection the settings ask for: 1 WiFi, 2 Ethernet, 3 Ethernet with WiFi as the fallback. The header's `connType` is the connection in use.
 - **Saving.** `saveSettings` takes the section and the fields to change. As with every op, a field left out stays as it is. A secret sent empty keeps the stored one, except alongside a new `ssid` or MQTT `username`, as on the routes.
 - Every field is checked before anything is saved:
@@ -169,7 +169,7 @@ The settings are in five sections. `getSettings` and `saveSettings` name one in 
 | Op | Payload | Reply |
 |---|---|---|
 | `scanWifi` | | ok at once. When the scan is done, `wifiNetworks` goes to each client that asked since the last one: the named networks that can be heard, at most 30. A failed scan lists none. |
-| `beginFrequencyScan` | | ok, or radio unavailable when the radio is disabled or doesn't work. The radio sends nothing until the scan ends. Subscribe to the `frequencyScan` feed to follow it. |
+| `beginFrequencyScan` | | ok, or radio unavailable when the radio is disabled or doesn't work, which includes one that only doesn't receive, and no scan runs then. The radio sends nothing until the scan ends. Subscribe to the `frequencyScan` feed to follow it. |
 | `endFrequencyScan` | | ok. A scan nobody ends stops after 5 minutes. |
 | `reboot` | | ok, and the device restarts half a second later. |
 

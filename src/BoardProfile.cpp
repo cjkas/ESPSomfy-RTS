@@ -34,12 +34,8 @@ void begin() {
   initialized = true;
 }
 
-bool prepareRadio(float frequency) {
+bool prepareRadio() {
   begin();
-  if(!frequencyUsable(frequency)) {
-    ESP_LOGW(TAG, "Radio disabled: frequency is outside the selected 433 MHz band");
-    return false;
-  }
   // Arduino 3 owns these pads while SPI is active. Release that ownership
   // before the GPIO readiness probe, including when reapplying settings.
   SPI.end();
@@ -57,6 +53,6 @@ bool prepareRadio(float frequency) {
 }
 #else
 void begin() {}
-bool prepareRadio(float) { return true; }
+bool prepareRadio() { return true; }
 #endif
 }

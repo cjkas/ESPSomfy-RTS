@@ -139,6 +139,19 @@ void SomfyShadeController::markTxPending(uint32_t remoteAddress, uint32_t ticket
     }
   }
 }
+uint32_t SomfyShadeController::shadesHearing(uint32_t remoteAddress) {
+  static_assert(SOMFY_MAX_SHADES <= 32, "a shade needs a bit in somfy_tx_job_t::shades");
+  uint32_t found = 0;
+  for(uint8_t i = 0; i < SOMFY_MAX_SHADES; i++)
+    if(this->shades[i].getShadeId() != 255 && this->shades[i].findRemote(remoteAddress)) found |= 1UL << i;
+  for(uint8_t i = 0; i < SOMFY_MAX_GROUPS; i++) {
+    SomfyGroup *group = &this->groups[i];
+    if(group->getGroupId() == 255 || group->getRemoteAddress() != remoteAddress) continue;
+    for(uint8_t j = 0; j < SOMFY_MAX_SHADES; j++)
+      if(this->shades[j].getShadeId() != 255 && group->hasShadeId(this->shades[j].getShadeId())) found |= 1UL << j;
+  }
+  return found;
+}
 void SomfyShadeController::processTxEvent(const somfy_tx_event_t &evt) {
   for(uint8_t i = 0; i < SOMFY_MAX_SHADES; i++)
     if(this->shades[i].getShadeId() != 255) this->shades[i].processTxEvent(evt);
@@ -283,6 +296,7 @@ uint32_t SomfyShadeController::sendFrame(somfy_frame_t &frame, uint8_t repeat, u
   somfy_tx_job_t job;
   encodeTxJob(job, frame, repeat);
   job.firstRepeat = 1;
+  job.shades = this->shadesHearing(frame.remoteAddress);
   return this->transceiver.submitTx(job, priority, delayMs);
 }
 bool SomfyShadeController::deleteShade(uint8_t shadeId) {

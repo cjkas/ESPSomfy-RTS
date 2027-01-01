@@ -22,8 +22,9 @@ static void test_begin_leaves_the_hardware_alone() {
   TEST_ASSERT_EQUAL_UINT(0, SPI.begins);
 }
 static void test_any_frequency_is_accepted_without_touching_the_bus() {
-  TEST_ASSERT_TRUE(BoardProfile::prepareRadio(868.0f));
-  TEST_ASSERT_TRUE(BoardProfile::prepareRadio(433.42f));
+  TEST_ASSERT_TRUE(BoardProfile::frequencyUsable(868.0f));
+  TEST_ASSERT_TRUE(BoardProfile::frequencyUsable(433.42f));
+  TEST_ASSERT_TRUE(BoardProfile::prepareRadio());
   TEST_ASSERT_EQUAL_UINT(0, stubGpioLog.size());
   TEST_ASSERT_EQUAL_UINT(0, SPI.begins);
   TEST_ASSERT_EQUAL_UINT(0, SPI.ends);

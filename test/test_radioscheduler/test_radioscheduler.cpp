@@ -419,6 +419,92 @@ static void test_a_job_the_radio_cannot_send_is_dropped_and_the_next_goes_out() 
   assertNoEvents(s);
   TEST_ASSERT_EQUAL_UINT32(b, runNext(s));
 }
+// Takes the next job and drops it, as the radio task does for a fault.
+static void dropNext(RadioScheduler &s, uint32_t ticket) {
+  somfy_tx_job_t job;
+  uint32_t waitMs;
+  TEST_ASSERT_TRUE(s.next(0, job, waitMs));
+  TEST_ASSERT_EQUAL_UINT32(ticket, job.ticket);
+  s.drop(ticket, 0);
+}
+static uint32_t submitFor(RadioScheduler &s, uint32_t remoteAddress, uint32_t shades, somfy_commands cmd) {
+  somfy_tx_job_t job = makeJob(remoteAddress, cmd);
+  job.shades = shades;
+  return s.submit(job, cmd == somfy_commands::My, 0, 0);
+}
+static void test_a_my_does_not_go_out_after_its_up_was_dropped() {
+  RadioScheduler s;
+  const uint32_t up = submit(s, REMOTE_A);
+  const uint32_t b1 = submit(s, REMOTE_B);
+  const uint32_t my = submit(s, REMOTE_A, 0, true);
+  const uint32_t b2 = submit(s, REMOTE_B);
+  const uint32_t setMy = submit(s, REMOTE_A, 0, false, 500);
+  dropNext(s, up);
+  // Each dropped once, the Up first, so its shade is idle again by then.
+  assertEvent(s, tx_event_t::dropped, up);
+  assertEvent(s, tx_event_t::dropped, my);
+  assertEvent(s, tx_event_t::dropped, setMy);
+  assertNoEvents(s);
+  // The other remote's go out, in order.
+  TEST_ASSERT_EQUAL_UINT32(b1, runNext(s));
+  TEST_ASSERT_EQUAL_UINT32(b2, runNext(s));
+  TEST_ASSERT_EQUAL_UINT32(0, runNext(s));
+  // So does a later one of the same remote.
+  const uint32_t later = submit(s, REMOTE_A);
+  TEST_ASSERT_EQUAL_UINT32(later, runNext(s));
+}
+static void test_a_dropped_job_takes_those_of_remotes_with_the_same_shade() {
+  const uint32_t GROUP = 0x333333, OTHER = 0x444444;
+  RadioScheduler s;
+  const uint32_t up = submitFor(s, REMOTE_A, 0b001, somfy_commands::Up);
+  const uint32_t groupMy = submitFor(s, GROUP, 0b011, somfy_commands::My);
+  TEST_ASSERT_EQUAL_UINT32(groupMy, runNext(s)); // stops go first
+  const uint32_t group = submitFor(s, GROUP, 0b011, somfy_commands::Down);
+  // Misses the group's Down.
+  const uint32_t b = submitFor(s, REMOTE_B, 0b010, somfy_commands::Up);
+  const uint32_t other = submitFor(s, OTHER, 0b100, somfy_commands::Up);
+  discardEvents(s);
+  dropNext(s, up);
+  assertEvent(s, tx_event_t::dropped, up);
+  assertEvent(s, tx_event_t::dropped, group);
+  assertEvent(s, tx_event_t::dropped, b);
+  assertNoEvents(s);
+  TEST_ASSERT_EQUAL_UINT32(other, runNext(s));
+}
+static void test_dropped_repeater_frames_and_our_jobs_leave_each_other() {
+  for(bool repeaterFirst : {true, false}) {
+    RadioScheduler s;
+    somfy_tx_job_t r1, r2;
+    r1.repeater = r2.repeater = true;
+    uint32_t ours, first;
+    if(repeaterFirst) first = s.submit(r1, false, 0, 0);
+    ours = submit(s, REMOTE_A);
+    if(!repeaterFirst) { first = ours; s.submit(r1, false, 0, 0); }
+    s.submit(r2, false, 0, 0);
+    dropNext(s, first);
+    if(repeaterFirst) TEST_ASSERT_EQUAL_UINT32(ours, runNext(s));
+    else {
+      TEST_ASSERT_EQUAL_UINT32(r1.ticket, runNext(s));
+      TEST_ASSERT_EQUAL_UINT32(r2.ticket, runNext(s));
+    }
+    TEST_ASSERT_EQUAL_UINT32(0, runNext(s));
+  }
+}
+static void test_a_full_queue_dropped_for_a_fault_reports_every_job() {
+  RadioScheduler s;
+  uint8_t n = 0;
+  while(submit(s, REMOTE_A)) n++;
+  somfy_tx_job_t job;
+  uint32_t waitMs;
+  TEST_ASSERT_TRUE(s.next(0, job, waitMs));
+  s.drop(job.ticket, 0);
+  somfy_tx_event_t evt;
+  uint8_t dropped = 0;
+  while(s.popEvent(evt)) if(evt.type == tx_event_t::dropped) dropped++;
+  TEST_ASSERT_EQUAL_UINT8(n, dropped);
+  TEST_ASSERT_EQUAL_UINT32(0, runNext(s));
+  TEST_ASSERT_TRUE(s.hasRoom());
+}
 static void test_unknown_ticket_is_ignored() {
   RadioScheduler s;
   TEST_ASSERT_FALSE(s.keepSending(0));
@@ -520,6 +606,10 @@ int main(int argc, char **argv) {
   RUN_TEST(test_no_outcome_is_lost_when_events_arent_collected);
   RUN_TEST(test_flush_reports_every_drop_when_events_arent_collected);
   RUN_TEST(test_a_job_the_radio_cannot_send_is_dropped_and_the_next_goes_out);
+  RUN_TEST(test_a_my_does_not_go_out_after_its_up_was_dropped);
+  RUN_TEST(test_a_dropped_job_takes_those_of_remotes_with_the_same_shade);
+  RUN_TEST(test_dropped_repeater_frames_and_our_jobs_leave_each_other);
+  RUN_TEST(test_a_full_queue_dropped_for_a_fault_reports_every_job);
   RUN_TEST(test_unknown_ticket_is_ignored);
   RUN_TEST(test_suspend_flushes_and_refuses_jobs);
   RUN_TEST(test_resume_needs_every_reason_cleared);

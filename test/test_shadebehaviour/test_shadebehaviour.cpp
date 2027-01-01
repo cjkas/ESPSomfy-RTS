@@ -245,6 +245,21 @@ static void test_dropped_stop_runs_on_to_the_limit() {
   r.run(7000);
   ASSERT_POS(100, r.st().currentPos);
 }
+static void test_a_move_dropped_with_its_stop_leaves_the_shade_where_it_is() {
+  // What a radio fault does to a Down and the My that should stop it.
+  Rig r;
+  r.b.sendCommand(somfy_commands::Down, 1, 0, r.now);
+  const uint32_t down = r.lastSent().ticket;
+  r.run(200);
+  r.b.sendCommand(somfy_commands::My, 1, 0, r.now);
+  TEST_ASSERT_EQUAL(2, r.link.sent.size());
+  r.event(tx_event_t::dropped, down);
+  r.event(tx_event_t::dropped, r.lastSent().ticket);
+  r.run(2000);
+  ASSERT_POS(0, r.st().currentPos);
+  ASSERT_POS(0, r.st().target);
+  TEST_ASSERT_TRUE(r.b.isIdle());
+}
 static void test_refused_stop_runs_on_to_the_limit() {
   Rig r;
   r.b.moveToTarget(40, -1, r.now);
@@ -786,6 +801,7 @@ int main(int argc, char **argv) {
   RUN_TEST(test_stop_from_the_web_works_through_the_echo);
   RUN_TEST(test_move_to_target_sends_a_stop_there);
   RUN_TEST(test_dropped_stop_runs_on_to_the_limit);
+  RUN_TEST(test_a_move_dropped_with_its_stop_leaves_the_shade_where_it_is);
   RUN_TEST(test_refused_stop_runs_on_to_the_limit);
   RUN_TEST(test_a_step_after_move_to_target_sends_no_stop);
   RUN_TEST(test_a_group_step_after_move_to_target_sends_no_stop);

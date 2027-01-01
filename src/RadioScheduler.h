@@ -37,7 +37,11 @@ class RadioScheduler {
     // it is then dropped and must not be sent.
     bool start(uint32_t ticket, uint32_t now);
     // The job taken can't go on air: the radio doesn't transmit.  It is
-    // dropped.  Called in place of start().
+    // dropped, and with it the waiting jobs of its remote and those for a shade
+    // that missed one.  The radio may be back for them, and a motor that missed
+    // an Up takes the My after it as go to your favorite, not as stop.  One
+    // dropped repeater frame drops the others, whose remotes aren't known.
+    // Called in place of start().
     void drop(uint32_t ticket, uint32_t now);
     // Whether the job on air should send its next frame.  A flush cuts it
     // short.

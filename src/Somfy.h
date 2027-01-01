@@ -267,6 +267,8 @@ class SomfyShadeController {
     uint32_t sendFrame(somfy_frame_t &frame, uint8_t repeats = 0, uint16_t delayMs = 0, bool priority = false);
     // skip, when set, is left out: a shade that hears its own frame.
     void processFrame(somfy_frame_t &frame, bool internal = false, const SomfyRemote *skip = nullptr);
+    // The shades whose motors hear the remote, its own or a group's, a bit each.
+    uint32_t shadesHearing(uint32_t remoteAddress);
     void markTxPending(uint32_t remoteAddress, uint32_t ticket, const SomfyRemote *skip = nullptr);
     void processTxEvent(const somfy_tx_event_t &evt);
     // The change fan-out: sends every shade and group that changed since the

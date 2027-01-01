@@ -68,8 +68,12 @@ class Transceiver {
     // False while apply() refused the radio's pins (#140): nothing may then
     // touch them.
     std::atomic<bool> _available{false};
+    // Whether an enabled radio is set up and sends, which one that only
+    // doesn't receive may, see radioSends().
+    std::atomic<bool> _sends{false};
     std::atomic<radio_fault_t> _fault{radio_fault_t::none};
-    // A command was refused because of the fault, so set the radio up soon.
+    // A command was refused or dropped because of the fault, so set the radio
+    // up soon.
     std::atomic<bool> _recoveryAsked{false};
     uint32_t _lastRecovery = 0;     // millis(), under the radio lock
     uint16_t _emittedState = 0xFFFF; // what radioState last told the clients
@@ -87,9 +91,11 @@ class Transceiver {
     // Writes the settings to the CC1101, reads them back and starts
     // receiving.  Publishes nothing.
     radio_fault_t setupRadio();
-    bool startReceive();
+    // none when the radio is receiving.
+    radio_fault_t startReceive();
     // Sets a radio with a fault, or one that lost its settings, up again.
-    bool recover();
+    // Publishes and returns the fault it is left with.
+    radio_fault_t recover();
     // Has the radio transmit, after setting it up again when it has to.  False
     // when it doesn't, and nothing may be sent.
     bool prepareTransmit();
@@ -104,7 +110,7 @@ class Transceiver {
     void runJob(somfy_tx_job_t &job);
   public:
     transceiver_config_t config;
-    // Whether the radio is enabled, set up and working.
+    // Whether the radio is enabled, set up and working, receiving included.
     bool available() const { return _available.load(); }
     // Why it isn't, none when it is or is disabled.
     radio_fault_t fault() const { return _fault.load(); }
@@ -128,11 +134,12 @@ class Transceiver {
     void resumeTx(uint8_t reason);
     bool txSuspended();
     bool txHasRoom();
-    // Whether the radio is transmitting.
-    bool beginTransmit();
+    // none when the radio is transmitting.
+    radio_fault_t beginTransmit();
     void endTransmit();
     void emitFrame(somfy_frame_t *frame, somfy_rx_t *rx = nullptr);
-    void beginFrequencyScan();
+    // False when the radio isn't available, and no scan runs then.
+    bool beginFrequencyScan();
     void endFrequencyScan();
     void processFrequencyScan(bool received = false);
     void emitFrequencyScan();
