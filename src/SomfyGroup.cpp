@@ -49,7 +49,6 @@ int8_t SomfyGroup::p_direction(int8_t dir) {
 }
 bool SomfyGroup::sendCommand(somfy_commands cmd) { return this->sendCommand(cmd, this->repeats); }
 bool SomfyGroup::sendCommand(somfy_commands cmd, uint8_t repeat, uint8_t stepSize) {
-  ESP_LOGI(TAG, "[Group %u] sendCommand cmd=%s repeat=%u", this->getGroupId(), translateSomfyCommand(cmd).c_str(), repeat);
   // This sendCommand function will always be called externally. sendCommand at the remote level
   // is expected to be called internally when the motor needs commanded.
   if(this->bitLength == 0) this->bitLength = somfy.transceiver.config.type;
@@ -61,6 +60,7 @@ bool SomfyGroup::sendCommand(somfy_commands cmd, uint8_t repeat, uint8_t stepSiz
     if(shade) tilts[count++] = shade->tiltType;
   }
   repeat = groupRepeats(cmd, tilts, count, repeat);
+  ESP_LOGI(TAG, "[Group %u] sendCommand cmd=%s repeat=%u", this->getGroupId(), translateSomfyCommand(cmd).c_str(), repeat);
   // Leave the group and its shades alone if the radio didn't take the command.
   const send_result_t sent = this->sendCommandAfter(cmd, repeat, stepSize, 0);
   if(!sent) return false;

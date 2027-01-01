@@ -84,7 +84,8 @@ struct somfy_tx_event_t {
   uint32_t ticket = 0;
   uint32_t at = 0;          // millis() when the job started or was dropped.
 };
-// Encodes the first frame of a transmission into the job.  Encoding here keeps
+// Encodes the first frame of a new press into the job, so an 80-bit frame's
+// press counter starts at 0 whatever the repeats.  Encoding here keeps
 // its side effects on the frame (valid flag, default step size) visible to the
 // caller and the radio task only re-encodes the 80-bit repeat frames.  More
 // than TX_MAX_REPEATS repeats are cut down to it.

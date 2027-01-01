@@ -57,8 +57,8 @@ void somfy_tx_queue_t::push(uint8_t hwsync, uint8_t *payload, uint8_t bit_length
   // When popping from the queue we always pull from the end
   this->index[0] = first;
 }
-void encodeTxJob(somfy_tx_job_t &job, somfy_frame_t &frame, uint8_t repeat) {
-  frame.encodeFrame(job.tx.payload);
+static void encodeJob(somfy_tx_job_t &job, somfy_frame_t &frame, uint8_t repeat, uint8_t counter) {
+  frame.encodeFrame(job.tx.payload, counter);
   job.tx.hwsync = frame.bitLength == 56 ? 2 : 12;
   job.tx.bit_length = frame.bitLength;
   job.frame = frame;
@@ -68,8 +68,13 @@ void encodeTxJob(somfy_tx_job_t &job, somfy_frame_t &frame, uint8_t repeat) {
   }
   job.repeats = repeat;
 }
+void encodeTxJob(somfy_tx_job_t &job, somfy_frame_t &frame, uint8_t repeat) {
+  // Not frame.repeats: that holds how many repeats follow.
+  encodeJob(job, frame, repeat, 0);
+  job.firstRepeat = 1;
+}
 void encodeRepeatJob(somfy_tx_job_t &job, somfy_frame_t &frame, uint8_t repeat) {
-  encodeTxJob(job, frame, repeat);
+  encodeJob(job, frame, repeat, frame.repeats);
   job.firstRepeat = frame.repeats + 2;
 }
 void noteRepeatQueued(somfy_frame_t &frame, const somfy_tx_job_t &job) {

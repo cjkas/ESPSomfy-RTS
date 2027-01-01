@@ -284,7 +284,6 @@ SomfyGroup *SomfyShadeController::addGroup() {
 uint32_t SomfyShadeController::sendFrame(somfy_frame_t &frame, uint8_t repeat, uint32_t shades, uint16_t delayMs, bool priority, uint16_t stopWaitMs) {
   somfy_tx_job_t job;
   encodeTxJob(job, frame, repeat);
-  job.firstRepeat = 1;
   job.shades = shades;
   job.stopWaitMs = stopWaitMs;
   return this->transceiver.submitTx(job, priority, delayMs);

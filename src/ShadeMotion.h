@@ -57,10 +57,12 @@ struct StepTargets {
 StepTargets stepTargets(tilt_types tilt, int8_t dir, float pos, float tiltPos,
     uint32_t upTime, uint32_t downTime, uint32_t tiltTime, uint16_t stepSize, uint8_t frameStepSize);
 
-// The fewest repeats that raise or lower a Euro Tilt motor.  It only travels on
-// a long press, about 2 seconds, and takes a shorter one for a slat step.  With
-// frames about 140 ms apart 15 repeats are 2.1 s, so one missed frame already
-// made it a short press (#157).  20 are 2.8 s, which leaves a few to spare.
+// The fewest repeats sent to raise or lower a Euro Tilt motor.  It only travels
+// on a long press, about 2 seconds, and takes a shorter one for a slat step.
+// With frames about 140 ms apart 15 repeats are 2.1 s, so one missed frame could
+// make it a short press.  That is the best explanation so far for blinds that
+// only tilted (#157), not confirmed on a motor.  20 are 2.8 s, which leaves a
+// few to spare.
 #define EURO_LIFT_REPEATS 20
 // The repeats to send so an Up or Down moves the lift of a shade with this
 // tilt: repeat, or more when a Euro Tilt motor needs a longer press.

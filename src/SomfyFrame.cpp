@@ -301,7 +301,8 @@ void somfy_frame_t::encode80BitFrame(byte *frame, uint8_t repeat) {
       break;
   }
 }
-void somfy_frame_t::encodeFrame(byte *frame) { 
+void somfy_frame_t::encodeFrame(byte *frame) { this->encodeFrame(frame, this->repeats); }
+void somfy_frame_t::encodeFrame(byte *frame, uint8_t repeat) {
   const byte btn = static_cast<byte>(cmd);
   this->valid = true;
   frame[0] = this->encKey;              // Encryption key. Doesn't matter much
@@ -391,7 +392,7 @@ void somfy_frame_t::encodeFrame(byte *frame) {
     
   }
   else {
-    if(this->bitLength == 80) this->encode80BitFrame(&frame[0], this->repeats);
+    if(this->bitLength == 80) this->encode80BitFrame(&frame[0], repeat);
   }
   byte checksum = 0;
  
