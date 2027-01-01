@@ -159,7 +159,7 @@ class LiveSource : public SyncSource {
 // Small fixed frames sent straight from async_tcp: nothing in them comes from
 // the shade model, so ADR 0002 doesn't send them through loop().
 static void sendFixed(AsyncWebSocketClient *client, void (*write)(JsonFormatter &json, void *ctx), void *ctx) {
-  char buf[192];
+  char buf[PROTO_SMALL_REPLY];
   BufferedJsonFormatter json;
   json.setBuffer(buf, sizeof(buf));
   write(json, ctx);
@@ -190,7 +190,7 @@ static void queueShadeOp(AsyncWebSocketClient *client, const proto_message_t &re
   // Nothing goes on air during a frequency scan, so say so now rather than
   // once it reaches the radio.
   if(loopItemUsesRadio(item) && somfy.transceiver.txSuspended()) {
-    replyError(client, req.id, proto_error_t::radioUnavailable, "The radio is paused");
+    replyError(client, req.id, proto_error_t::radioUnavailable, RADIO_PAUSED);
     return;
   }
   item.replyTo = {client->id(), req.id};
@@ -204,7 +204,8 @@ static void sendRemoteCommand(AsyncWebSocketClient *client, const proto_message_
   const char *bad = parseRemoteCommandOp(d, frame, repeats);
   if(bad) { replyError(client, req.id, proto_error_t::badRequest, bad); return; }
   if(!somfy.sendFrame(frame, repeats)) {
-    replyError(client, req.id, proto_error_t::radioUnavailable, PROTO_RADIO_REFUSED);
+    const char *why = somfy.transceiver.refusalText();
+    replyError(client, req.id, proto_error_t::radioUnavailable, why ? why : PROTO_RADIO_REFUSED);
     return;
   }
   replyOk(client, req.id);
@@ -505,12 +506,17 @@ static void sendReply(const proto_reply_to_t &to, BufferedJsonFormatter &json, c
 }
 void ProtoSocket::replyRequest(const proto_reply_to_t &to, const shade_request_t &req, shade_request_result_t result) {
   if(!onLoopTask() || to.id == 0) return;
-  char buf[192];
+  char buf[PROTO_SMALL_REPLY];
   BufferedJsonFormatter json;
   json.setBuffer(buf, sizeof(buf));
   const proto_error_t code = protoRequestError(result);
   if(code == proto_error_t::none) writeOkReply(json, to.id);
-  else writeErrorReply(json, to.id, code, protoRequestErrorDesc(req, result));
+  else {
+    // Asked right after the refusal, on the task that got it.  A fault that
+    // cleared meanwhile leaves the general text.
+    const char *why = result == shade_request_result_t::radio_refused ? somfy.transceiver.refusalText() : nullptr;
+    writeErrorReply(json, to.id, code, protoRequestErrorDesc(req, result, why));
+  }
   sendReply(to, json, buf, sizeof(buf));
 }
 
@@ -606,7 +612,7 @@ void ProtoSocket::endReply(const proto_reply_to_t &to) {
 }
 void ProtoSocket::replyRefused(const proto_reply_to_t &to, proto_error_t code, const char *desc) {
   if(!onLoopTask() || to.id == 0) return;
-  char buf[192];
+  char buf[PROTO_SMALL_REPLY];
   BufferedJsonFormatter json;
   json.setBuffer(buf, sizeof(buf));
   writeErrorReply(json, to.id, code, desc);

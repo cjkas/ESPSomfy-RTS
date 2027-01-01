@@ -104,6 +104,18 @@ radio_fault_t radioPrepareTransmit(bool integratedRadio, radio_fault_t fault, Tr
   return radioSends(integratedRadio, fault) ? transmit() : fault;
 }
 
+// What a transmission left the radio with, asked after its last frame and
+// before the radio is taken out of TX.  The CC1101 stays in TX until it is told
+// to leave it: in asynchronous serial mode no packet ends and no FIFO runs
+// empty.  One that isn't there was reset (a dip in its supply) or has gone.
+// stillTransmitting() reads the state once; setupFault() then finds out why.
+template<class StillTransmitting, class SetupFault>
+radio_fault_t radioSentFault(StillTransmitting stillTransmitting, SetupFault setupFault) {
+  if(stillTransmitting()) return radio_fault_t::none;
+  const radio_fault_t fault = setupFault();
+  return fault == radio_fault_t::none ? radio_fault_t::transmit : fault;
+}
+
 // CC1101_MARCSTATE value while receiving.
 #define RADIO_MARCSTATE_RX 0x0D
 // CC1101_MARCSTATE value while transmitting.
@@ -167,6 +179,12 @@ bool radioMayTransmit(bool integratedRadio, bool enabled, bool sends);
 // Why a request that needs the whole radio (a frequency scan, which receives)
 // is refused, or nullptr when it may go ahead.  Texts are the ones clients show.
 const char *radioRefusalReason(bool enabled, radio_fault_t fault, bool integratedRadio);
+// What a command is refused with during a frequency scan or an update.
+#define RADIO_PAUSED "The radio is paused"
+// Why the radio didn't take a command, or nullptr when it isn't the radio's
+// state: its queue is full, or what stood in the way has just gone.  A fault
+// the radio still sends with is never the reason.
+const char *radioCommandRefusal(bool enabled, radio_fault_t fault, bool integratedRadio, bool txSuspended);
 
 // Whether a queued repeater frame is discarded instead of kept for another
 // try: while transmitting is suspended, or the radio takes no jobs (a stale

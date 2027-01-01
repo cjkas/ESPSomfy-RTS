@@ -290,6 +290,65 @@ static void test_a_radio_that_did_not_transmit_has_to_show_it_does() {
   { Steps s; s.setups = s.receives = {radio_fault_t::receive}; ASSERT_STEPS(radio_fault_t::receive, "str", s.recover(false, radio_fault_t::transmit)); }
 }
 
+// What is asked after the last frame, and how often.
+static radio_fault_t sentFault(bool stillTransmitting, radio_fault_t found, std::string &log) {
+  return radioSentFault([&]() { log += 'm'; return stillTransmitting; }, [&]() { log += 'r'; return found; });
+}
+static void test_a_radio_still_transmitting_after_a_job_has_no_fault() {
+  std::string log;
+  // The registers aren't read, whatever they'd say.
+  TEST_ASSERT_EQUAL(OK, sentFault(true, radio_fault_t::settings, log));
+  TEST_ASSERT_EQUAL_STRING("m", log.c_str());
+}
+static void test_a_radio_that_stopped_while_sending_gets_the_fault_it_has() {
+  for(radio_fault_t f : { radio_fault_t::settings, radio_fault_t::not_responding }) {
+    std::string log;
+    TEST_ASSERT_EQUAL(f, sentFault(false, f, log));
+    TEST_ASSERT_EQUAL_STRING("mr", log.c_str());
+  }
+  // Its settings are whole, so all there is to say is that it left TX.
+  std::string log;
+  TEST_ASSERT_EQUAL(radio_fault_t::transmit, sentFault(false, OK, log));
+}
+static void test_a_radio_that_stopped_while_sending_is_set_up_for_the_next_job() {
+  for(radio_fault_t found : { OK, radio_fault_t::settings, radio_fault_t::not_responding }) {
+    std::string log;
+    const radio_fault_t fault = sentFault(false, found, log);
+    for(bool integrated : { false, true }) {
+      // Never one the radio still sends with, which no job would wait for.
+      TEST_ASSERT_FALSE(radioSends(integrated, fault));
+      Steps s;
+      ASSERT_STEPS(OK, "Rt", s.prepare(integrated, fault));
+    }
+    // And with no job waiting, at once when it wasn't tried just now.
+    TEST_ASSERT_EQUAL_UINT32(0, radioRecoveryWait(fault, true, RADIO_RECOVERY_ASKED_MS));
+  }
+}
+
+static void test_a_refused_command_names_the_fault_in_its_way() {
+  for(radio_fault_t f : FAULTS) {
+    for(bool integrated : { false, true }) {
+      // Only what stops it sending.  A radio that just doesn't receive took no
+      // part in the refusal, a full queue did.
+      const char *why = radioCommandRefusal(true, f, integrated, false);
+      if(radioSends(integrated, f)) TEST_ASSERT_NULL(why);
+      else TEST_ASSERT_EQUAL_STRING(radioFaultText(f, integrated), why);
+    }
+  }
+}
+static void test_a_refused_command_without_a_fault() {
+  // A full queue, or a fault that cleared before the reply.
+  TEST_ASSERT_NULL(radioCommandRefusal(true, OK, false, false));
+  TEST_ASSERT_NULL(radioCommandRefusal(true, OK, true, false));
+  TEST_ASSERT_EQUAL_STRING(RADIO_PAUSED, radioCommandRefusal(true, OK, false, true));
+  TEST_ASSERT_EQUAL_STRING(RADIO_PAUSED, radioCommandRefusal(true, radio_fault_t::receive, false, true));
+  // The fault is checked before the pause.
+  TEST_ASSERT_EQUAL_STRING(radioFaultText(radio_fault_t::settings, false), radioCommandRefusal(true, radio_fault_t::settings, false, true));
+  // A disabled generic radio takes commands, one on the board doesn't.
+  TEST_ASSERT_NULL(radioCommandRefusal(false, OK, false, false));
+  TEST_ASSERT_EQUAL_STRING("The radio is disabled", radioCommandRefusal(false, OK, true, false));
+}
+
 static void test_waiting_for_a_state_stops_as_soon_as_it_is_there() {
   uint32_t now = 0;
   unsigned int reads = 0;
@@ -552,6 +611,11 @@ int main(int, char **) {
   RUN_TEST(test_recovery_sets_a_dead_radio_up_once_each_time);
   RUN_TEST(test_recovery_does_not_leave_a_radio_that_sent_unable_to);
   RUN_TEST(test_a_radio_that_did_not_transmit_has_to_show_it_does);
+  RUN_TEST(test_a_radio_still_transmitting_after_a_job_has_no_fault);
+  RUN_TEST(test_a_radio_that_stopped_while_sending_gets_the_fault_it_has);
+  RUN_TEST(test_a_radio_that_stopped_while_sending_is_set_up_for_the_next_job);
+  RUN_TEST(test_a_refused_command_names_the_fault_in_its_way);
+  RUN_TEST(test_a_refused_command_without_a_fault);
   RUN_TEST(test_waiting_for_a_state_stops_as_soon_as_it_is_there);
   RUN_TEST(test_waiting_for_a_state_gives_up_after_the_limit);
   RUN_TEST(test_a_task_held_up_past_the_limit_reads_the_state_once_more);

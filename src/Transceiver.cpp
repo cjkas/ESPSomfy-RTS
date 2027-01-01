@@ -995,6 +995,9 @@ bool Transceiver::txSuspended() {
   TxQueueLock lock;
   return this->sched.suspended();
 }
+const char *Transceiver::refusalText() {
+  return radioCommandRefusal(this->config.enabled, this->fault(), BoardProfile::integratedRadio, this->txSuspended());
+}
 bool Transceiver::txHasRoom() {
   // Without a radio task submitTx() fails straight away so there is no point waiting.
   if(!txTaskHandle) return true;
@@ -1068,8 +1071,14 @@ void Transceiver::runJob(somfy_tx_job_t &job) {
       return;
     }
     const bool complete = start && this->transmitJob(job);
-    this->endTransmit();
+    // One cut short was transmitting up to there all the same.
+    const radio_fault_t fault = start ? this->sentFault() : radio_fault_t::none;
+    // Not both: receiving again would publish over the fault.
+    if(fault == radio_fault_t::none) this->endTransmit();
+    else this->transmitFailed(job, fault);
     if(!start) return;
+    // It ended as far as the shades go, whatever the radio did: the motor may
+    // have heard the first frames.  For the same reason it isn't sent again.
     TxQueueLock qlock;
     this->sched.ended(job.ticket, complete, millis());
   }
@@ -1152,6 +1161,34 @@ radio_fault_t Transceiver::beginTransmit() {
   ELECHOUSE_cc1101.setSidle();
   if(this->config.TXPin == this->config.RXPin) pinMode(this->config.TXPin, INPUT);
   return answers ? radio_fault_t::transmit : radio_fault_t::not_responding;
+}
+radio_fault_t Transceiver::sentFault() {
+  // A disabled generic radio sent nothing and is left alone.
+  if(!this->_sends) return radio_fault_t::none;
+  return radioSentFault(
+    []() {
+      ELECHOUSE_cc1101.clearFailed();
+      const uint8_t state = readMarcState();
+      if(!ELECHOUSE_cc1101.failed() && radioIsTransmitting(state)) return true;
+      ESP_LOGW(TAG, "CC1101 MARCSTATE=0x%02X after sending, not TX", state);
+      return false;
+    },
+    [this]() {
+      const radio_readings_t r = readRadio();
+      logReadings(r, this->config.frequency);
+      return radioSetupFault(!ELECHOUSE_cc1101.failed(), r, this->config.frequency, BoardProfile::integratedRadio);
+    });
+}
+void Transceiver::transmitFailed(const somfy_tx_job_t &job, radio_fault_t fault) {
+  ESP_LOGE(TAG, "The radio stopped while it sent %s: it may not have been heard",
+    job.repeater ? "a repeated frame" : translateSomfyCommand(job.frame.cmd).c_str());
+  ELECHOUSE_cc1101.setSidle();
+  // The CC1101 may drive a shared pin again.
+  if(this->config.TXPin == this->config.RXPin) pinMode(this->config.TXPin, INPUT);
+  this->setFault(fault);
+  // The next job sets the radio up first, or the radio task does when none is
+  // waiting.
+  this->_recoveryAsked = true;
 }
 void Transceiver::endTransmit() {
     if(this->_sends) {

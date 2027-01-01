@@ -98,6 +98,7 @@ static void resetChip() {
   chip.reg[CC1101_FREQ1] = 0xC4;
   chip.reg[CC1101_FREQ0] = 0xEC;
   chip.reg[CC1101_MDMCFG2] = 0x02;
+  chip.reg[CC1101_MCSM1] = 0x30;
   chip.reg[CC1101_MCSM0] = 0x04;
   chip.reg[CC1101_FREND0] = 0x10;
   chip.pa[0] = 0xC6;
@@ -144,6 +145,17 @@ static void test_a_setup_reads_back_as_written() {
   TEST_ASSERT_EQUAL_HEX8(0xC0, chip.pa[1]);
   TEST_ASSERT_EQUAL_HEX8(0xC0, readRadio().paOn);
   TEST_ASSERT_EQUAL(radio_fault_t::none, setupFault(MHZ));
+}
+// What keeps the radio in TX until it is told to leave, so finding it elsewhere
+// after the last frame means a fault.
+static void test_nothing_ends_a_transmission_on_its_own() {
+  putChip();
+  writeRadioSettings(MHZ, 99.97f, 47.60f, 10);
+  // Asynchronous serial mode, which has no FIFO to run empty, and a packet
+  // length without a limit.
+  TEST_ASSERT_EQUAL_HEX8(0x32, chip.reg[CC1101_PKTCTRL0]);
+  // As after a reset: to idle after a packet, and there is none.
+  TEST_ASSERT_EQUAL_HEX8(0x30, chip.reg[CC1101_MCSM1]);
 }
 static void test_every_power_and_band_reads_back() {
   // Each after the last one, as a save does, with a scan at 433 MHz between.
@@ -220,6 +232,7 @@ int main(int, char **) {
   RUN_TEST(test_every_access_is_skipped_until_the_failure_is_cleared);
   RUN_TEST(test_a_setup_with_a_chip_resets_it_and_writes_its_registers);
   RUN_TEST(test_a_setup_reads_back_as_written);
+  RUN_TEST(test_nothing_ends_a_transmission_on_its_own);
   RUN_TEST(test_every_power_and_band_reads_back);
   RUN_TEST(test_every_bandwidth_and_deviation_reads_back);
   RUN_TEST(test_every_frequency_that_can_be_set_reads_back);

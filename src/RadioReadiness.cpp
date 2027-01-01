@@ -88,6 +88,12 @@ const char *radioRefusalReason(bool enabled, radio_fault_t fault, bool integrate
   return fault == radio_fault_t::none ? nullptr : radioFaultText(fault, integratedRadio);
 }
 
+const char *radioCommandRefusal(bool enabled, radio_fault_t fault, bool integratedRadio, bool txSuspended) {
+  if(!radioMayTransmit(integratedRadio, enabled, enabled && radioSends(integratedRadio, fault)))
+    return radioRefusalReason(enabled, fault, integratedRadio);
+  return txSuspended ? RADIO_PAUSED : nullptr;
+}
+
 bool repeaterFrameDropped(bool txSuspended, bool mayTransmit) { return txSuspended || !mayTransmit; }
 
 bool findUnusableRadioPin(const radio_pins_t &pins, radio_pin_usable_t usable, radio_pin_problem_t &problem) {

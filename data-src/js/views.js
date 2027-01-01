@@ -117,4 +117,50 @@ class LinkFrames {
     }
 }
 LinkFrames.LINK_WINDOW_MS = 2000;
-if (typeof module !== 'undefined' && module.exports) module.exports = { ProtoViews, LinkFrames };
+// The radio banner's text.  A radio that stopped while it sent usually works
+// again a moment later, but the command may not have been heard, so the banner
+// stays long enough to read.
+class RadioBanner {
+    constructor() {
+        this.text = '';
+        this.since = 0;
+    }
+    // error as ProtoViews.radioError gives it, now in ms.  Returns the text to
+    // show, '' for no banner, and in how many ms to ask again, 0 for not at all.
+    update(error, now) {
+        if (error) {
+            this.since = now;
+            this.text = error;
+            return { text: error, wait: 0 };
+        }
+        const wait = this.text ? this.since + RadioBanner.MIN_SHOWN_MS - now : 0;
+        if (wait > 0) return { text: this.text, wait: wait };
+        this.text = '';
+        return { text: '', wait: 0 };
+    }
+}
+RadioBanner.MIN_SHOWN_MS = 5000;
+// Says why a command was refused, in one error box however many were: a held or
+// tapped button sends several, and a touch also counts as a mouse press.
+// show(err) opens a box and returns its element.
+class CommandErrors {
+    constructor(show) {
+        this.show = show;
+        this.box = null;
+        this.desc = '';
+    }
+    report(err) {
+        if (this.box && this.box.isConnected) {
+            if (err.desc === this.desc) return;
+            this.box.remove();
+        }
+        this.desc = err.desc;
+        this.box = this.show(err);
+    }
+    // What a command calls back: the caller's own callback, which then has to
+    // show the error, or one that does.
+    callback(cb) {
+        return typeof cb === 'function' ? cb : (err) => { if (err) this.report(err); };
+    }
+}
+if (typeof module !== 'undefined' && module.exports) module.exports = { ProtoViews, LinkFrames, RadioBanner, CommandErrors };

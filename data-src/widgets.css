@@ -12,14 +12,13 @@
     min-height:327px;
 }
 
-.header-message {
+.radio-error {
     text-align: center;
-    background: gainsboro;
-    color: gray;
+    background: #c62828;
+    color: white;
     margin-bottom: 7px;
-    text-transform: uppercase;
     font-weight: bold;
-    padding: 4px;
+    padding: 8px 10px;
     border-radius: 5px;
 }
 .firmware-message {

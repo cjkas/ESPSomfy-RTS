@@ -106,6 +106,10 @@ class Transceiver {
     // Tells the clients when the radio's state changed.  loop() only.
     void emitRadioState();
     bool transmitJob(somfy_tx_job_t &job);
+    // none when the radio was transmitting to the end of the job just sent.
+    radio_fault_t sentFault();
+    // Publishes that it wasn't and has the radio set up again soon.
+    void transmitFailed(const somfy_tx_job_t &job, radio_fault_t fault);
     // Sends a job taken off the queue and leaves a frame beat after it.
     void runJob(somfy_tx_job_t &job);
   public:
@@ -134,6 +138,9 @@ class Transceiver {
     void resumeTx(uint8_t reason);
     bool txSuspended();
     bool txHasRoom();
+    // Why submitTx() just refused a job, nullptr when the radio's state is no
+    // reason (any more).  Safe from any task.
+    const char *refusalText();
     // none when the radio is transmitting.
     radio_fault_t beginTransmit();
     void endTransmit();

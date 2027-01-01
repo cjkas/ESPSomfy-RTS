@@ -866,9 +866,13 @@ class UIBinder {
             }
         }
         console.log(err);
-        let div = this.errorMessage(`${err.htmlError || 500}:${title}`);
+        // As text: some of it comes from the device.
+        let div = this.errorMessage('');
+        div.querySelector('.inner-error').innerText = `${err.htmlError || 500}:${title}`;
         let sub = div.querySelector('.sub-message');
-        sub.innerHTML = `<div><label>Service:</label>${err.service}</div><div style="font-size:22px;">${msg}</div>`;
+        sub.innerHTML = '<div><label>Service:</label><span></span></div><div style="font-size:22px;"></div>';
+        sub.querySelector('span').innerText = `${err.service}`;
+        sub.lastElementChild.innerText = msg;
         return div;
     }
     socketError(el, msg) {
@@ -1918,6 +1922,9 @@ class Somfy {
     initialized = false;
     frames = [];
     linkFrames = new LinkFrames();
+    radioBanner = new RadioBanner();
+    bannerTimer = null;
+    commandErrors = new CommandErrors((err) => ui.serviceError(err));
     shadeTypes = [
         { type: 0, name: 'Roller Shade', ico: 'icss-window-shade', lift: true, sun: true, fcmd: true, fpos: true },
         { type: 1, name: 'Blind', ico: 'icss-window-blind', lift: true, tilt: true, sun: true, fcmd: true, fpos: true },
@@ -1983,10 +1990,13 @@ class Somfy {
     }
     // The banner that says the radio doesn't work, and why.
     showRadioError(config) {
-        let error = ProtoViews.radioError(config);
+        clearTimeout(this.bannerTimer);
+        let banner = this.radioBanner.update(ProtoViews.radioError(config), Date.now());
         let div = document.getElementById('divRadioError');
-        if (error) div.innerText = error;
-        div.style.display = error ? '' : 'none';
+        // Written only when it changes, or a screen reader says it again.
+        if (div.innerText !== banner.text) div.innerText = banner.text;
+        div.style.display = banner.text ? '' : 'none';
+        if (banner.wait > 0) this.bannerTimer = setTimeout(() => this.showRadioError(config), banner.wait);
     }
     // Warns of radio pins that can stop the board booting (issue #34).
     checkBootPins() {
@@ -3466,7 +3476,10 @@ class Somfy {
                 clearTimeout(this.btnTimer);
                 this.btnTimer = null;
             }
-            if (err) return;
+            if (err) {
+                this.commandErrors.report(err);
+                return;
+            }
             if (mouseDown) {
                 somfy.sendCommandRepeat(shadeId, 'prog', null, fnRepeatProg);
             }
@@ -3522,7 +3535,10 @@ class Somfy {
                 clearTimeout(this.btnTimer);
                 this.btnTimer = null;
             }
-            if (err) return;
+            if (err) {
+                this.commandErrors.report(err);
+                return;
+            }
             if (mouseDown) {
                 somfy.sendCommandRepeat(shadeId, 'prog', null, fnRepeatProg);
             }
@@ -3547,18 +3563,19 @@ class Somfy {
     // A command, or a position to move to.  shadeId may instead be an object
     // with shadeId, command, repeat and stepSize, as the virtual remote sends.
     // cb(err, reply): the reply carries no state; the shade's state events
-    // follow as it moves.
+    // follow as it moves.  As with every command here, a caller without a cb
+    // has the error shown, one with a cb shows it itself.
     sendCommand(shadeId, command, repeat, cb) {
         let [cmd, done] = this.commandArgs(shadeId, command, repeat, cb);
         let fields = { shadeId: cmd.shadeId, repeat: repeatOf(cmd.repeat), stepSize: cmd.stepSize };
         if (isNaN(parseInt(cmd.command, 10))) fields.command = cmd.command;
         else fields.target = parseInt(cmd.command, 10);
-        sendOp('shadeCommand', fields, done);
+        sendOp('shadeCommand', fields, this.commandErrors.callback(done));
     }
     // The last frame again when it was this command, otherwise the command.
     sendCommandRepeat(shadeId, command, repeat, cb) {
         let [cmd, done] = this.commandArgs(shadeId, command, repeat, cb);
-        sendOp('repeatCommand', { shadeId: cmd.shadeId, command: cmd.command, repeat: repeatOf(cmd.repeat), stepSize: cmd.stepSize }, done);
+        sendOp('repeatCommand', { shadeId: cmd.shadeId, command: cmd.command, repeat: repeatOf(cmd.repeat), stepSize: cmd.stepSize }, this.commandErrors.callback(done));
     }
     // (shadeId, command, repeat, cb), or (object, cb) as the virtual remote
     // calls it: the command and the callback.
@@ -3567,7 +3584,7 @@ class Somfy {
         return [{ shadeId: shadeId, command: command, repeat: repeat }, cb];
     }
     sendGroupRepeat(groupId, command, repeat, cb) {
-        sendOp('repeatCommand', { groupId: groupId, command: command, repeat: repeatOf(repeat) }, cb);
+        sendOp('repeatCommand', { groupId: groupId, command: command, repeat: repeatOf(repeat) }, this.commandErrors.callback(cb));
     }
     sendVRCommand(el) {
         let pnl = document.getElementById('divVirtualRemote');
@@ -3594,7 +3611,10 @@ class Somfy {
                 clearTimeout(this.btnTimer);
                 this.btnTimer = null;
             }
-            if (err) return;
+            if (err) {
+                this.commandErrors.report(err);
+                return;
+            }
             if (mouseDown) {
                 if (o.cmd === 'Sensor')
                     somfy.sendSetSensor(o);
@@ -3618,16 +3638,17 @@ class Somfy {
         let fields = { sunny: obj.sunny, windy: obj.windy, repeat: repeatOf(obj.repeat) };
         if (typeof obj.groupId === 'number' && !isNaN(obj.groupId)) fields.groupId = obj.groupId;
         else fields.shadeId = obj.shadeId;
-        sendOp('setSensor', fields, cb);
+        sendOp('setSensor', fields, this.commandErrors.callback(cb));
     }
     sendGroupCommand(groupId, command, repeat, cb) {
         console.log(`Sending Group command ${groupId}-${command}`);
-        sendOp('groupCommand', { groupId: groupId, command: command, repeat: repeatOf(repeat) }, cb);
+        sendOp('groupCommand', { groupId: groupId, command: command, repeat: repeatOf(repeat) }, this.commandErrors.callback(cb));
     }
     sendTiltCommand(shadeId, command, cb) {
         console.log(`Sending Tilt command ${shadeId}-${command}`);
-        if (isNaN(parseInt(command, 10))) sendOp('tiltCommand', { shadeId: shadeId, command: command }, cb);
-        else sendOp('tiltCommand', { shadeId: shadeId, target: parseInt(command, 10) }, cb);
+        let done = this.commandErrors.callback(cb);
+        if (isNaN(parseInt(command, 10))) sendOp('tiltCommand', { shadeId: shadeId, command: command }, done);
+        else sendOp('tiltCommand', { shadeId: shadeId, target: parseInt(command, 10) }, done);
     }
     linkRemote(shadeId) {
         let div = document.createElement('div');
@@ -3718,30 +3739,33 @@ class Somfy {
             });
         });
         let btnPairToGroup = div.querySelector('#btnPairToGroup');
-        let fnRepeatProgCommand = (err, o) => {
-            console.log(o);
+        let prompt = null;
+        let refused = false;
+        let fnRepeatProgCommand = (err) => {
             if (this.btnTimer) {
                 clearTimeout(this.btnTimer);
                 this.btnTimer = null;
             }
-            if (err) return;
-            if (mouseDown) {
-                if (o.cmd === 'Sensor')
-                    somfy.sendSetSensor(o);
-                else if (typeof o.groupId !== 'undefined')
-                    somfy.sendGroupRepeat(o.groupId, 'prog', null, fnRepeatProgCommand);
-                else
-                    somfy.sendCommandRepeat(o.shadeId, 'prog', null, fnRepeatProgCommand);
+            if (err) {
+                // Nothing to confirm: the error takes the prompt's place.
+                refused = true;
+                if (prompt) prompt.remove();
+                this.commandErrors.report(err);
+                return;
             }
+            // The reply names no group, so the repeat does.
+            if (mouseDown) somfy.sendGroupRepeat(groupId, 'prog', null, fnRepeatProgCommand);
         }
         btnPairToGroup.addEventListener('mousedown', (evt) => {
             mouseDown = true;
+            refused = false;
             somfy.sendGroupCommand(groupId, 'prog', null, fnRepeatProgCommand);
         });
         btnPairToGroup.addEventListener('mouseup', (evt) => {
             mouseDown = false;
+            if (refused) return;
             let obj = ui.fromElement(div);
-            let prompt = ui.promptMessage('Confirm Motor Response', () => {
+            prompt = ui.promptMessage('Confirm Motor Response', () => {
                 sendEdit('linkToGroup', { groupId: groupId, shadeId: obj.shadeId }, editTarget('group', () => groupId), (err, group) => {
                     if (err) ui.serviceError(err);
                     else if (group) somfy.setLinkedShadesList(group);

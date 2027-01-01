@@ -2,6 +2,8 @@
 #include <string.h>
 #include <ArduinoJson.h>
 #include "ProtoOps.h"
+#include "ProtoFrame.h"
+#include "RadioReadiness.h"
 
 // Socket protocol 2's command ops: what each payload asks for, and what is
 // refused before anything reaches loop() (docs/PROTOCOL.md).
@@ -216,11 +218,29 @@ static void test_request_results_become_replies() {
   TEST_ASSERT_EQUAL_STRING("No group with that id", protoRequestErrorDesc(group, shade_request_result_t::not_found));
   TEST_ASSERT_EQUAL(proto_error_t::radioUnavailable, protoRequestError(shade_request_result_t::radio_refused));
   TEST_ASSERT_EQUAL_STRING("The radio didn't take the command", protoRequestErrorDesc(shade, shade_request_result_t::radio_refused));
+  // With the radio's own reason, still under the same code.
+  TEST_ASSERT_EQUAL_STRING("why", protoRequestErrorDesc(shade, shade_request_result_t::radio_refused, "why"));
+  TEST_ASSERT_EQUAL_STRING("No shade with that id", protoRequestErrorDesc(shade, shade_request_result_t::not_found, "why"));
   // A favorite waits for the shade to stop: the client may try again.
   TEST_ASSERT_EQUAL(proto_error_t::busy, protoRequestError(shade_request_result_t::shade_moving));
   TEST_ASSERT_EQUAL_STRING("The shade is moving", protoRequestErrorDesc(shade, shade_request_result_t::shade_moving));
   TEST_ASSERT_EQUAL(proto_error_t::badRequest, protoRequestError(shade_request_result_t::no_tilt));
   TEST_ASSERT_EQUAL_STRING("The shade has no tilt", protoRequestErrorDesc(shade, shade_request_result_t::no_tilt));
+}
+// The reply's buffer is fixed: one that overflows goes out as an internal error,
+// or from async_tcp not at all.
+static void test_every_radio_refusal_fits_its_reply() {
+  for(uint8_t f = 0; f <= static_cast<uint8_t>(radio_fault_t::hung); f++) {
+    for(bool integrated : { false, true }) {
+      const char *why = radioCommandRefusal(true, static_cast<radio_fault_t>(f), integrated, false);
+      char buf[PROTO_SMALL_REPLY];
+      BufferedJsonFormatter json;
+      json.setBuffer(buf, sizeof(buf));
+      writeErrorReply(json, UINT32_MAX, proto_error_t::radioUnavailable, why ? why : PROTO_RADIO_REFUSED);
+      TEST_ASSERT_FALSE(json.overflowed());
+      TEST_ASSERT_NOT_NULL(strstr(buf, why ? why : PROTO_RADIO_REFUSED));
+    }
+  }
 }
 
 int main(int argc, char **argv) {
@@ -248,5 +268,6 @@ int main(int argc, char **argv) {
   RUN_TEST(test_remote_command_defaults);
   RUN_TEST(test_remote_command_needs_an_address_and_a_rolling_code);
   RUN_TEST(test_request_results_become_replies);
+  RUN_TEST(test_every_radio_refusal_fits_its_reply);
   return UNITY_END();
 }
