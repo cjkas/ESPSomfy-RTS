@@ -44,6 +44,34 @@ static void test_encode_80bit_job() {
   TEST_ASSERT_EQUAL_UINT8(80, job.tx.bit_length);
   TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, job.tx.payload, sizeof(expected));
 }
+// SomfyRemote puts the repeats to come in the frame.  They don't belong in the
+// first frame's press counter: 20 made it 216, a press already under way.
+static void test_80bit_press_starts_its_counter_at_0() {
+  for(uint8_t repeats : {1, 15, 20}) {
+    somfy_frame_t f = makeFrame(somfy_commands::Up, 80);
+    f.repeats = repeats;
+    somfy_tx_job_t job;
+    job.firstRepeat = 9;
+    encodeTxJob(job, f, repeats);
+    byte expected[10] = {};
+    makeFrame(somfy_commands::Up, 80).encodeFrame(expected);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, job.tx.payload, sizeof(expected));
+    TEST_ASSERT_EQUAL_UINT8(196, job.tx.payload[7]);
+    TEST_ASSERT_EQUAL_UINT8(1, job.firstRepeat);
+    // The shade still sees how long the press is.
+    TEST_ASSERT_EQUAL_UINT8(repeats, f.repeats);
+    TEST_ASSERT_EQUAL_UINT8(repeats, job.frame.repeats);
+  }
+}
+static void test_80bit_stop_and_favorite_start_as_a_new_press() {
+  for(somfy_commands cmd : {somfy_commands::Stop, somfy_commands::Favorite}) {
+    somfy_frame_t f = makeFrame(cmd, 80);
+    f.repeats = 1;
+    somfy_tx_job_t job;
+    encodeTxJob(job, f, 1);
+    TEST_ASSERT_EQUAL_UINT8(196, job.tx.payload[7]);
+  }
+}
 static void test_encode_job_copies_the_frame() {
   somfy_frame_t f = makeFrame(somfy_commands::My);
   somfy_tx_job_t job;
@@ -78,6 +106,8 @@ static void test_repeat_job_counts_on_from_the_frame() {
   encodeRepeatJob(job, f, 2);
   TEST_ASSERT_EQUAL_UINT8(6, job.firstRepeat);
   TEST_ASSERT_EQUAL_UINT8(2, job.repeats);
+  // The press goes on, so its first frame doesn't start at 0 again.
+  TEST_ASSERT_EQUAL_UINT8(196 + 4 * 4, job.tx.payload[7]);
   // Nothing moves until the radio takes the job.
   TEST_ASSERT_EQUAL_UINT8(4, f.repeats);
 }
@@ -108,6 +138,8 @@ int main(int argc, char **argv) {
   UNITY_BEGIN();
   RUN_TEST(test_encode_56bit_job);
   RUN_TEST(test_encode_80bit_job);
+  RUN_TEST(test_80bit_press_starts_its_counter_at_0);
+  RUN_TEST(test_80bit_stop_and_favorite_start_as_a_new_press);
   RUN_TEST(test_encode_job_copies_the_frame);
   RUN_TEST(test_encode_job_limits_repeats);
   RUN_TEST(test_repeat_job_counts_on_from_the_frame);

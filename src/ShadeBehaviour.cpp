@@ -7,6 +7,8 @@ static const char *TAG = "Somfy";
 // The most repeats for a My to the favorite.  More is a press long enough to
 // store or clear it, which the shade wouldn't know about.
 #define MAX_MY_REPEATS (SETMY_REPEATS - 1)
+// A press this long from a remote moves the tilt of a Tilt Motor and the lift of
+// a Euro Tilt.  Also what a Tilt Motor is sent to tilt.
 #define TILT_REPEATS 15
 
 // How long a shade's simulated movement waits for its command to go on air
@@ -1126,7 +1128,7 @@ bool ShadeBehaviour::runCommand(somfy_commands cmd, uint8_t repeat, uint8_t step
     if(this->settings.tiltType == tilt_types::euromode) {
       // In euromode we need to long press for 2 seconds on the
       // up command.
-      if(!this->transmit(cmd, TILT_REPEATS, 0, 0, false, now).sent) return false;
+      if(!this->transmit(cmd, liftRepeats(this->settings.tiltType, repeat), 0, 0, false, now).sent) return false;
       this->p_target(0.0f);
     }
     else {
@@ -1144,7 +1146,7 @@ bool ShadeBehaviour::runCommand(somfy_commands cmd, uint8_t repeat, uint8_t step
     if(this->settings.tiltType == tilt_types::euromode) {
       // In euromode we need to long press for 2 seconds on the
       // down command.
-      if(!this->transmit(cmd, TILT_REPEATS, 0, 0, false, now).sent) return false;
+      if(!this->transmit(cmd, liftRepeats(this->settings.tiltType, repeat), 0, 0, false, now).sent) return false;
       this->p_target(100.0f);
     }
     else {
@@ -1275,7 +1277,11 @@ bool ShadeBehaviour::moveToTarget(float pos, float tilt, uint32_t now) {
       ESP_LOGI(TAG, "Moving to %.2f%% from %.2f%% using %s",
           pos, this->s.currentPos, translateSomfyCommand(cmd).c_str());
     }
-    if(!this->transmit(cmd, this->settings.tiltType == tilt_types::euromode ? TILT_REPEATS : this->remote.repeats, 0, 0, false, now).sent) return false;
+    uint8_t repeat = liftRepeats(this->settings.tiltType, this->remote.repeats);
+    // Only the slats turn, and the stop at their target can't go out before
+    // this press ends, so it isn't made longer than it was.
+    if(this->settings.tiltType == tilt_types::euromode && pos == this->s.currentPos) repeat = TILT_REPEATS;
+    if(!this->transmit(cmd, repeat, 0, 0, false, now).sent) return false;
     this->settingPos = true;
     this->p_target(pos);
     if(tilt >= 0) {

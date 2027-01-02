@@ -67,6 +67,9 @@ struct somfy_frame_t {
     byte calc80Checksum(byte b0, byte b1, byte b2);
     byte encode80Byte7(byte start, uint8_t repeat);
     void encodeFrame(byte *frame);
+    // The same with this press counter in an 80-bit frame, not the frame's own
+    // repeats: 0 for the first frame of a press.
+    void encodeFrame(byte *frame, uint8_t repeat);
     void decodeFrame(byte* frame);
     void decodeFrame(somfy_rx_t *rx);
     bool isRepeat(somfy_frame_t &f);

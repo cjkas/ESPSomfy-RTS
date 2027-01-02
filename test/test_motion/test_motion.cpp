@@ -304,6 +304,32 @@ static void test_favorite_tilt_of_a_shade_without_tilt_is_unset() {
   TEST_ASSERT_EQUAL_INT8(-1, requestedFavoriteTilt(25, tilt_types::none, 70.0f, false));
 }
 
+static void test_only_euro_tilt_needs_a_long_press_to_lift() {
+  TEST_ASSERT_EQUAL_UINT8(20, liftRepeats(tilt_types::euromode, 0));
+  TEST_ASSERT_EQUAL_UINT8(20, liftRepeats(tilt_types::euromode, 20));
+  TEST_ASSERT_EQUAL_UINT8(21, liftRepeats(tilt_types::euromode, 21));
+  TEST_ASSERT_EQUAL_UINT8(1, liftRepeats(tilt_types::none, 1));
+  TEST_ASSERT_EQUAL_UINT8(1, liftRepeats(tilt_types::tiltmotor, 1));
+}
+static void test_a_group_with_a_euro_tilt_sends_a_long_press() {
+  const tilt_types tilts[] = {tilt_types::none, tilt_types::euromode, tilt_types::integrated};
+  TEST_ASSERT_EQUAL_UINT8(20, groupRepeats(somfy_commands::Up, tilts, 3, 1));
+  TEST_ASSERT_EQUAL_UINT8(20, groupRepeats(somfy_commands::Down, tilts, 3, 1));
+  TEST_ASSERT_EQUAL_UINT8(25, groupRepeats(somfy_commands::Up, tilts, 3, 25));
+  // Held longer, My would store the favorite.
+  TEST_ASSERT_EQUAL_UINT8(1, groupRepeats(somfy_commands::My, tilts, 3, 1));
+}
+static void test_a_group_with_a_tilt_motor_keeps_its_repeats() {
+  const tilt_types euroFirst[] = {tilt_types::euromode, tilt_types::tiltmotor};
+  const tilt_types motorFirst[] = {tilt_types::tiltmotor, tilt_types::euromode};
+  TEST_ASSERT_EQUAL_UINT8(1, groupRepeats(somfy_commands::Up, euroFirst, 2, 1));
+  TEST_ASSERT_EQUAL_UINT8(1, groupRepeats(somfy_commands::Up, motorFirst, 2, 1));
+}
+static void test_a_group_without_a_euro_tilt_keeps_its_repeats() {
+  const tilt_types tilts[] = {tilt_types::none, tilt_types::integrated};
+  TEST_ASSERT_EQUAL_UINT8(1, groupRepeats(somfy_commands::Up, tilts, 2, 1));
+  TEST_ASSERT_EQUAL_UINT8(1, groupRepeats(somfy_commands::Up, nullptr, 0, 1));
+}
 int main(int argc, char **argv) {
   (void)argc;
   (void)argv;
@@ -345,5 +371,9 @@ int main(int argc, char **argv) {
   RUN_TEST(test_txhold_new_hold_after_release);
   RUN_TEST(test_txhold_times_out);
   RUN_TEST(test_txhold_times_out_across_millis_wrap);
+  RUN_TEST(test_only_euro_tilt_needs_a_long_press_to_lift);
+  RUN_TEST(test_a_group_with_a_euro_tilt_sends_a_long_press);
+  RUN_TEST(test_a_group_with_a_tilt_motor_keeps_its_repeats);
+  RUN_TEST(test_a_group_without_a_euro_tilt_keeps_its_repeats);
   return UNITY_END();
 }

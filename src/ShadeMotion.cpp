@@ -194,3 +194,16 @@ ShadeTxActions ShadeTxState::onEvent(const somfy_tx_event_t &evt, bool moving) {
   }
   return act;
 }
+uint8_t liftRepeats(tilt_types tilt, uint8_t repeat) {
+  return tilt == tilt_types::euromode && repeat < EURO_LIFT_REPEATS ? EURO_LIFT_REPEATS : repeat;
+}
+uint8_t groupRepeats(somfy_commands cmd, const tilt_types *tilts, uint8_t count, uint8_t repeat) {
+  if(cmd != somfy_commands::Up && cmd != somfy_commands::Down) return repeat;
+  uint8_t longest = repeat;
+  for(uint8_t i = 0; i < count; i++) {
+    if(tilts[i] == tilt_types::tiltmotor) return repeat;
+    const uint8_t needed = liftRepeats(tilts[i], repeat);
+    if(needed > longest) longest = needed;
+  }
+  return longest;
+}
