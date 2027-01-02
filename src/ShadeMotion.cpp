@@ -35,6 +35,15 @@ int8_t requestedFavoriteTilt(int8_t requestTilt, tilt_types tilt, float myTiltPo
   return displayPosition(myTiltPos, flip);
 }
 float limitTarget(int8_t dir) { return dir > 0 ? 100.0f : 0.0f; }
+uint32_t travelLeftMs(tilt_types tiltType, float pos, float tiltPos, int8_t dir, bool tilt,
+    uint32_t upTime, uint32_t downTime, uint32_t tiltTime) {
+  const float limit = limitTarget(dir);
+  const uint32_t lift = static_cast<uint32_t>(fabs(limit - pos) / 100.0f * (dir > 0 ? downTime : upTime));
+  const uint32_t slats = static_cast<uint32_t>(fabs(limit - tiltPos) / 100.0f * tiltTime);
+  if(tiltType == tilt_types::integrated) return slats + lift;
+  return tilt ? slats : lift;
+}
+uint16_t stopWaitMs(uint32_t leftMs) { return static_cast<uint16_t>(std::min<uint32_t>(leftMs / 2, STOP_MAX_WAIT_MS)); }
 bool stepPosition(float pos, int8_t dir, uint32_t travelMs, uint16_t stepSize, uint8_t frameStepSize, float &out) {
   if(travelMs == 0 || stepSize == 0) return false;
   const float step = 100.0f / (static_cast<float>(travelMs) / static_cast<float>(stepSize * frameStepSize));
@@ -103,11 +112,25 @@ TxHoldCheck TxHold::check(bool moving, uint32_t now, uint32_t timeoutMs) {
   this->clear();
   return TxHoldCheck::expired;
 }
+void ShadeTxState::moveQueued(uint32_t ticket, bool moving, uint32_t now) {
+  this->hold.mark(ticket, moving, now);
+  if(ticket != 0) this->lastMove = ticket;
+}
 void ShadeTxState::stopSent(uint32_t ticket, uint32_t now, int8_t dir, bool tilt) {
   this->stopTicket = ticket;
   this->stopAt = now;
   this->stopDir = dir;
   this->stopTilt = tilt;
+  // The stop itself may be held, when it came before the shade was seen moving.
+  this->stopAfter = this->hold.ticket == ticket ? 0 : this->hold.ticket;
+  this->lastMove = 0;
+  this->stopLost = false;
+}
+void ShadeTxState::runOn(ShadeTxActions &act) const {
+  act.runToLimit = true;
+  act.limitDir = this->stopDir;
+  act.limitTilt = this->stopTilt;
+  act.limitSince = this->stopAt;
 }
 void ShadeTxState::setMySent(uint32_t ticket, float oldPos, float oldTiltPos) {
   this->myTicket = ticket;
@@ -117,6 +140,13 @@ void ShadeTxState::setMySent(uint32_t ticket, float oldPos, float oldTiltPos) {
 ShadeTxActions ShadeTxState::onEvent(const somfy_tx_event_t &evt, bool moving) {
   ShadeTxActions act;
   if(evt.ticket == 0) return act;
+  if(this->stopAfter == evt.ticket) {
+    // Only now does the motor start, or it never does and there is nothing to
+    // stop.
+    this->stopAfter = 0;
+    if(evt.type == tx_event_t::started) this->stopAt = evt.at;
+    else this->stopTicket = 0;
+  }
   if(this->hold.release(evt.ticket)) {
     if(evt.type == tx_event_t::started) {
       act.startMovement = true;
@@ -134,15 +164,32 @@ ShadeTxActions ShadeTxState::onEvent(const somfy_tx_event_t &evt, bool moving) {
       act.myOldTiltPos = this->myOldTiltPos;
     }
   }
+  if(this->toMyTicket == evt.ticket && evt.type != tx_event_t::started) {
+    this->toMyTicket = 0;
+    act.forgetMy = evt.type != tx_event_t::finished;
+  }
+  if(this->lastMove == evt.ticket) {
+    this->lastMove = 0;
+    if(this->stopLost && evt.type != tx_event_t::started) {
+      // Neither the stop nor the move after it reached the motor.
+      act.cancelMovement = true;
+      this->runOn(act);
+    }
+    this->stopLost = false;
+  }
   if(this->stopTicket == evt.ticket) {
     this->stopTicket = 0;
-    // Unless something has moved the shade since, the motor never got the stop
-    // and is still running.
-    if(evt.type == tx_event_t::dropped && !moving) {
-      act.runToLimit = true;
-      act.limitDir = this->stopDir;
-      act.limitTilt = this->stopTilt;
-      act.limitSince = this->stopAt;
+    if(evt.type == tx_event_t::dropped) {
+      // The motor never got the stop and is still running, unless something has
+      // moved the shade since.  When that is a job still waiting, its outcome
+      // decides.
+      if(moving) this->stopLost = this->lastMove != 0;
+      else {
+        // A job held for a shade that isn't moving (the long press that stores a
+        // favorite) has nothing to hold, and mustn't end this run.
+        this->hold.clear();
+        this->runOn(act);
+      }
     }
   }
   return act;

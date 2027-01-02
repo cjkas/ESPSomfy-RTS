@@ -40,6 +40,8 @@ class ProtoSocket {
     void replyRefused(const proto_reply_to_t &to, proto_error_t code, const char *desc);
     // settingsChanged, to every client but the one that saved them.
     void settingsChanged(uint32_t savedBy, const char *section);
+    // radioState, to every client: whether the radio works, and why not.
+    void radioState(bool enabled, bool ready, const char *error);
     // Closes every client, as a security save does: their tokens may no
     // longer be good, or they had none.  savedBy is closed once its reply has
     // gone, so it reads its new token first.

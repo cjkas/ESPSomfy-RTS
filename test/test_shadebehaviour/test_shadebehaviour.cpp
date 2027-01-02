@@ -21,6 +21,7 @@ struct Sent {
   uint16_t delayMs;
   bool priority;
   uint32_t ticket;
+  uint16_t stopWaitMs;
 };
 // Builds the frame the way SomfyRemote::sendCommandAfter does and hands out
 // tickets 1, 2, 3, ...  gpio sends without a ticket, refuseNext makes the
@@ -32,10 +33,12 @@ struct FakeLink : MotorLink {
   uint16_t rollingCode = 100;
   uint32_t nextTicket = 1;
   bool refuseNext = false;
+  uint32_t refuseFrom = 0;  // Refuses from this ticket on, 0 for never.
   bool gpio = false;
   FakeLink(somfy_frame_t &lastFrame, const RemoteSettings &remote) : lastFrame(lastFrame), remote(remote) {}
-  send_result_t send(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint16_t delayMs, bool priority) override {
+  send_result_t send(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint16_t delayMs, bool priority, uint16_t stopWaitMs) override {
     send_result_t result;
+    if(this->refuseFrom != 0 && this->nextTicket >= this->refuseFrom) return result;
     if(this->refuseNext) {
       this->refuseNext = false;
       return result;
@@ -58,7 +61,7 @@ struct FakeLink : MotorLink {
     result.sent = true;
     this->rollingCode = frame.rollingCode;
     this->lastFrame = frame;
-    this->sent.push_back({frame.cmd, repeat, stepSize, delayMs, priority, result.ticket});
+    this->sent.push_back({frame.cmd, repeat, stepSize, delayMs, priority, result.ticket, stopWaitMs});
     return result;
   }
 };
@@ -245,6 +248,260 @@ static void test_dropped_stop_runs_on_to_the_limit() {
   r.run(7000);
   ASSERT_POS(100, r.st().currentPos);
 }
+static void test_a_move_dropped_with_its_stop_leaves_the_shade_where_it_is() {
+  // What a radio fault does to a Down and the My that should stop it.  The
+  // motor never started, so the dropped stop must not run it on to the limit.
+  Rig r;
+  r.b.sendCommand(somfy_commands::Down, 1, 0, r.now);
+  const uint32_t down = r.lastSent().ticket;
+  r.run(200);
+  r.b.sendCommand(somfy_commands::My, 1, 0, r.now);
+  TEST_ASSERT_EQUAL(2, r.link.sent.size());
+  r.event(tx_event_t::dropped, down);
+  r.event(tx_event_t::dropped, r.lastSent().ticket);
+  r.run(2000);
+  ASSERT_POS(0, r.st().currentPos);
+  ASSERT_POS(0, r.st().target);
+  TEST_ASSERT_TRUE(r.b.isIdle());
+}
+// A shade at 40% that a Down has running, as the radio sent it.
+static void goDown(Rig &r) {
+  r.b.sendCommand(somfy_commands::Down, 1, 0, r.now);
+  r.onAir();
+  r.run(4000);
+  ASSERT_POS(40, r.st().currentPos);
+}
+static void assertRunsDown(Rig &r, const char *what) {
+  TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.5f, 100, r.st().target, what);
+  r.run(6100);
+  TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.5f, 100, r.st().currentPos, what);
+  TEST_ASSERT_TRUE_MESSAGE(r.b.isIdle(), what);
+}
+static void test_a_dropped_stop_of_the_user_runs_on_to_the_limit() {
+  // Each stops a shade that goes down: My, the same direction again, and the
+  // Stop and Toggle of an 80-bit motor.
+  for(somfy_commands cmd : {somfy_commands::My, somfy_commands::Down, somfy_commands::Stop, somfy_commands::Toggle}) {
+    for(bool ticked : {false, true}) {
+      Rig r;
+      r.remote.bitLength = 80;
+      goDown(r);
+      TEST_ASSERT_TRUE(r.b.sendCommand(cmd, 1, 0, r.now));
+      // The radio may drop it before the shade's next pass, or later.
+      if(ticked) r.run(300);
+      ASSERT_POS(40, r.st().target);
+      r.event(tx_event_t::dropped, r.lastSent().ticket);
+      assertRunsDown(r, translateSomfyCommand(cmd).c_str());
+    }
+  }
+}
+static void test_a_stop_of_the_user_that_went_out_stays() {
+  Rig r;
+  goDown(r);
+  r.b.sendCommand(somfy_commands::My, 1, 0, r.now);
+  r.onAir();
+  r.event(tx_event_t::aborted, r.lastSent().ticket);
+  r.run(3000);
+  ASSERT_POS(40, r.st().currentPos);
+}
+static void test_a_dropped_group_stop_runs_on_to_the_limit() {
+  for(bool ticked : {false, true}) {
+    Rig r;
+    goDown(r);
+    // As the group sends it: the job is queued, then each shade hears of it.
+    r.b.onTxQueued(77, r.now);
+    r.b.onGroupCommand(somfy_commands::My, 1, 77, r.now);
+    if(ticked) r.run(300);
+    ASSERT_POS(40, r.st().target);
+    r.event(tx_event_t::dropped, 77);
+    assertRunsDown(r, "group My");
+  }
+}
+static void test_a_dropped_stop_of_a_tilt_runs_the_tilt_on() {
+  Rig r;
+  r.settings.shadeType = shade_types::blind;
+  r.settings.tiltType = tilt_types::tiltonly;
+  r.settings.tiltTime = 2000;
+  r.b.restore(100, 0, -1, -1);
+  for(bool tiltCommand : {false, true}) {
+    r.b.setPosition(-1, 0);
+    r.b.sendTiltCommand(somfy_commands::Down, r.now);
+    r.onAir();
+    r.run(1000);
+    ASSERT_POS(50, r.st().currentTiltPos);
+    if(tiltCommand) r.b.sendTiltCommand(somfy_commands::My, r.now);
+    else r.b.sendCommand(somfy_commands::My, 1, 0, r.now);
+    ASSERT_POS(50, r.st().tiltTarget);
+    r.event(tx_event_t::dropped, r.lastSent().ticket);
+    r.run(1100);
+    ASSERT_POS(100, r.st().currentTiltPos);
+    ASSERT_POS(100, r.st().currentPos);
+  }
+}
+static void test_a_stop_over_gpio_has_nothing_to_drop() {
+  Rig r;
+  r.link.gpio = true;
+  r.b.sendCommand(somfy_commands::Down, 1, 0, r.now);
+  r.run(4000);
+  r.b.sendCommand(somfy_commands::My, 1, 0, r.now);
+  r.event(tx_event_t::dropped, 0);
+  r.run(3000);
+  ASSERT_POS(40, r.st().currentPos);
+}
+static void test_a_dropped_stop_and_the_my_after_it() {
+  // The second My finds the shade stopped and goes to the favorite.  The motor
+  // got neither and is still going down.
+  Rig r;
+  r.b.restore(0, 0, 10, -1);
+  goDown(r);
+  r.b.sendCommand(somfy_commands::My, 1, 0, r.now);
+  const uint32_t stop = r.lastSent().ticket;
+  r.run(100);
+  r.b.sendCommand(somfy_commands::My, 1, 0, r.now);
+  TEST_ASSERT_NOT_EQUAL(stop, r.lastSent().ticket);
+  ASSERT_POS(10, r.st().target);
+  r.run(100);
+  r.event(tx_event_t::dropped, stop);
+  r.event(tx_event_t::dropped, r.lastSent().ticket);
+  assertRunsDown(r, "two Mys");
+}
+static void test_a_dropped_stop_with_the_tilt_move_after_it() {
+  // An integrated tilt: the slats stay turned the way the lift runs on.
+  Rig r;
+  r.settings.shadeType = shade_types::blind;
+  r.settings.tiltType = tilt_types::integrated;
+  r.settings.tiltTime = 2000;
+  r.b.moveToTarget(40, 50, r.now);
+  r.onAir();
+  r.run(6100);
+  TEST_ASSERT_EQUAL(3, r.link.sent.size());
+  r.event(tx_event_t::dropped, r.link.sent[1].ticket);
+  r.event(tx_event_t::dropped, r.link.sent[2].ticket);
+  r.run(10000);
+  ASSERT_POS(100, r.st().currentPos);
+  ASSERT_POS(100, r.st().currentTiltPos);
+  TEST_ASSERT_TRUE(r.b.isIdle());
+  // And no My to the motor that has stopped there.
+  TEST_ASSERT_EQUAL(3, r.link.sent.size());
+}
+static void test_a_dropped_stop_with_the_favorite_after_it() {
+  // Both are dropped before the shade's next pass.
+  Rig r;
+  r.b.setMyPosition(40, -1, r.now);
+  r.onAir();
+  while(r.link.sent.size() < 3) r.run(10);
+  r.event(tx_event_t::dropped, r.link.sent[1].ticket);
+  r.event(tx_event_t::dropped, r.link.sent[2].ticket);
+  assertRunsDown(r, "stop and favorite");
+  TEST_ASSERT_EQUAL_FLOAT(-1, r.st().myPos);
+}
+static void test_a_refused_tilt_after_a_stop_is_not_simulated() {
+  // A fault takes the stop but refuses the tilt that should follow.
+  Rig r;
+  r.settings.shadeType = shade_types::blind;
+  r.settings.tiltType = tilt_types::integrated;
+  r.settings.tiltTime = 2000;
+  r.b.moveToTarget(40, 50, r.now);
+  r.onAir();
+  r.link.refuseFrom = 3;
+  r.run(10000);
+  TEST_ASSERT_EQUAL(2, r.link.sent.size());
+  ASSERT_POS(40, r.st().currentPos);
+  ASSERT_POS(100, r.st().currentTiltPos);
+  TEST_ASSERT_TRUE(r.b.isIdle());
+}
+static void test_only_stops_may_wait_for_the_radio() {
+  Rig r;
+  r.b.moveToTarget(40, -1, r.now);
+  TEST_ASSERT_EQUAL_UINT16(0, r.lastSent().stopWaitMs);
+  r.onAir();
+  r.run(4100);
+  // 6 s to the limit.
+  TEST_ASSERT_EQUAL_UINT16(STOP_MAX_WAIT_MS, r.lastSent().stopWaitMs);
+  Rig n;
+  n.b.moveToTarget(95, -1, n.now);
+  n.onAir();
+  n.run(9600);
+  // Half a second to it.
+  TEST_ASSERT_UINT16_WITHIN(5, 250, n.lastSent().stopWaitMs);
+  Rig m;
+  m.b.restore(0, 0, 10, -1);
+  goDown(m);
+  TEST_ASSERT_EQUAL_UINT16(0, m.lastSent().stopWaitMs);
+  m.b.sendCommand(somfy_commands::My, 1, 0, m.now);
+  TEST_ASSERT_EQUAL_UINT16(STOP_MAX_WAIT_MS, m.lastSent().stopWaitMs);
+  m.onAir();
+  m.run(100);
+  // Stopped, so this one goes to the favorite.
+  m.b.sendCommand(somfy_commands::My, 1, 0, m.now);
+  TEST_ASSERT_EQUAL(3, m.link.sent.size());
+  TEST_ASSERT_EQUAL_UINT16(0, m.lastSent().stopWaitMs);
+}
+static void test_a_tilt_stop_may_wait_for_the_radio() {
+  Rig r;
+  r.settings.shadeType = shade_types::blind;
+  r.settings.tiltType = tilt_types::tiltonly;
+  r.settings.tiltTime = 2000;
+  r.b.restore(100, 0, -1, -1);
+  r.b.sendTiltCommand(somfy_commands::Down, r.now);
+  TEST_ASSERT_EQUAL_UINT16(0, r.lastSent().stopWaitMs);
+  r.onAir();
+  r.run(1000);
+  // A second of tilt left.
+  r.b.sendTiltCommand(somfy_commands::My, r.now);
+  TEST_ASSERT_UINT16_WITHIN(10, 500, r.lastSent().stopWaitMs);
+  r.onAir();
+  r.run(100);
+  // At rest, so this My stops nothing.
+  r.b.sendTiltCommand(somfy_commands::My, r.now);
+  TEST_ASSERT_EQUAL_UINT16(0, r.lastSent().stopWaitMs);
+}
+// Runs setMyPosition() from 0 % and ends the move's job.  How many long presses
+// of My went out.
+static int longMysAfter(Rig &r, int8_t tilt, tx_event_t moveEnd, tx_event_t tiltEnd) {
+  TEST_ASSERT_TRUE(r.b.setMyPosition(40, tilt, r.now));
+  const uint32_t move = r.lastSent().ticket;
+  r.event(tx_event_t::started, move);
+  r.run(300);
+  r.event(moveEnd, move);
+  size_t done = 1;
+  for(int i = 0; i < 100; i++) {
+    r.run(100);
+    for(; done < r.link.sent.size(); done++) {
+      const Sent job = r.link.sent[done];
+      r.event(tx_event_t::started, job.ticket);
+      r.event(job.cmd == somfy_commands::My ? tx_event_t::finished : tiltEnd, job.ticket);
+    }
+  }
+  int longMys = 0;
+  for(const Sent &job : r.link.sent)
+    if(job.cmd == somfy_commands::My && job.repeat >= 35) longMys++;
+  return longMys;
+}
+static void test_a_move_cut_short_sets_no_favorite() {
+  Rig ok;
+  ok.b.restore(0, 0, 70, -1);
+  TEST_ASSERT_EQUAL(1, longMysAfter(ok, -1, tx_event_t::finished, tx_event_t::finished));
+  ASSERT_POS(40, ok.st().myPos);
+  Rig cut;
+  cut.b.restore(0, 0, 70, -1);
+  TEST_ASSERT_EQUAL(0, longMysAfter(cut, -1, tx_event_t::aborted, tx_event_t::finished));
+  ASSERT_POS(70, cut.st().myPos);
+  // It still moves and stops there: the motor may have heard the move.
+  ASSERT_POS(40, cut.st().currentPos);
+  TEST_ASSERT_EQUAL(2, cut.link.sent.size());
+  ASSERT_CMD(somfy_commands::My, cut.lastSent().cmd);
+}
+static void test_a_tilt_cut_short_sets_no_favorite() {
+  for(tx_event_t end : {tx_event_t::finished, tx_event_t::aborted}) {
+    Rig r;
+    r.settings.shadeType = shade_types::blind;
+    r.settings.tiltType = tilt_types::tiltmotor;
+    r.settings.tiltTime = 2000;
+    r.b.restore(0, 0, 70, 0);
+    TEST_ASSERT_EQUAL(end == tx_event_t::finished ? 1 : 0, longMysAfter(r, 50, tx_event_t::finished, end));
+    ASSERT_POS(end == tx_event_t::finished ? 40 : 70, r.st().myPos);
+  }
+}
 static void test_refused_stop_runs_on_to_the_limit() {
   Rig r;
   r.b.moveToTarget(40, -1, r.now);
@@ -277,7 +534,7 @@ static void test_a_group_step_after_move_to_target_sends_no_stop() {
   r.onAir();
   r.run(4100);
   const size_t before = r.link.sent.size();
-  r.b.onGroupCommand(somfy_commands::StepDown, 1, r.now);
+  r.b.onGroupCommand(somfy_commands::StepDown, 1, 0, r.now);
   r.run(1000);
   ASSERT_POS(41, r.st().currentPos);
   TEST_ASSERT_EQUAL(before, r.link.sent.size());
@@ -518,7 +775,7 @@ static void tiltOnly(Rig &r, bool moving) {
   r.settings.tiltType = tilt_types::tiltonly;
   r.b.restore(100, 50, -1, 30);
   if(moving) {
-    r.b.onGroupCommand(somfy_commands::Down, 1, r.now);
+    r.b.onGroupCommand(somfy_commands::Down, 1, 0, r.now);
     r.run(500);
   }
   r.b.setPosition(60, -1);
@@ -535,7 +792,7 @@ static void tiltOnlyCommand(Rig &r, Source src, somfy_commands cmd) {
       r.wait(600);
       break;
     case Source::group:
-      r.b.onGroupCommand(cmd, 1, r.now);
+      r.b.onGroupCommand(cmd, 1, 0, r.now);
       break;
   }
 }
@@ -568,26 +825,26 @@ static void test_tilt_only_lift_stays_down_whatever_the_source() {
  ********************************************************************/
 static void test_group_down_and_step() {
   Rig r;
-  r.b.onGroupCommand(somfy_commands::Down, 1, r.now);
+  r.b.onGroupCommand(somfy_commands::Down, 1, 0, r.now);
   ASSERT_POS(100, r.st().target);
   // A group command sends nothing itself.
   TEST_ASSERT_EQUAL(0, r.link.sent.size());
   Rig s;
   s.b.restore(50, 0, -1, -1);
-  s.b.onGroupCommand(somfy_commands::StepDown, 1, s.now);
+  s.b.onGroupCommand(somfy_commands::StepDown, 1, 0, s.now);
   ASSERT_POS(51, s.st().target);
 }
 static void test_group_sun_flag_needs_a_sensor() {
   Rig r;
-  r.b.onGroupCommand(somfy_commands::SunFlag, 1, r.now);
+  r.b.onGroupCommand(somfy_commands::SunFlag, 1, 0, r.now);
   TEST_ASSERT_FALSE(r.st().stateFlags & static_cast<uint8_t>(somfy_flags_t::SunFlag));
   r.settings.sunSensor = true;
-  r.b.onGroupCommand(somfy_commands::SunFlag, 1, r.now);
+  r.b.onGroupCommand(somfy_commands::SunFlag, 1, 0, r.now);
   TEST_ASSERT_TRUE(r.st().stateFlags & static_cast<uint8_t>(somfy_flags_t::SunFlag));
   TEST_ASSERT_EQUAL(1, r.events.saves);
   // As for a frame, every group works its flags out again.
   TEST_ASSERT_EQUAL(1, r.events.sensorFlags);
-  r.b.onGroupCommand(somfy_commands::Flag, 1, r.now);
+  r.b.onGroupCommand(somfy_commands::Flag, 1, 0, r.now);
   TEST_ASSERT_FALSE(r.st().stateFlags & static_cast<uint8_t>(somfy_flags_t::SunFlag));
   TEST_ASSERT_EQUAL(2, r.events.sensorFlags);
 }
@@ -612,6 +869,37 @@ static void test_set_favorite_dropped_keeps_the_old_one() {
   r.b.setMyPosition(30, -1, r.now);
   r.event(tx_event_t::dropped, r.lastSent().ticket);
   ASSERT_POS(70, r.st().myPos);
+}
+static void test_set_favorite_cut_short_keeps_the_old_one() {
+  // By a flush, or a radio that stopped: the motor needs the whole long press.
+  Rig r;
+  r.b.restore(30, 0, 70, -1);
+  r.b.setMyPosition(30, -1, r.now);
+  r.onAir();
+  r.event(tx_event_t::aborted, r.lastSent().ticket);
+  ASSERT_POS(70, r.st().myPos);
+  ASSERT_POS(30, r.st().currentPos);
+}
+static void test_a_move_cut_short_goes_on() {
+  // The motor may have heard the first frames, whoever sent them.
+  for(bool group : {false, true}) {
+    Rig r;
+    uint32_t ticket = 77;
+    if(group) {
+      r.b.onTxQueued(ticket, r.now);
+      r.b.onGroupCommand(somfy_commands::Down, 1, ticket, r.now);
+    }
+    else {
+      r.b.sendCommand(somfy_commands::Down, 1, 0, r.now);
+      ticket = r.lastSent().ticket;
+    }
+    r.run(100);
+    r.event(tx_event_t::started, ticket);
+    r.event(tx_event_t::aborted, ticket);
+    r.run(4000);
+    ASSERT_POS(40, r.st().currentPos);
+    ASSERT_POS(100, r.st().target);
+  }
 }
 static void test_set_favorite_elsewhere_moves_there_first() {
   Rig r;
@@ -710,7 +998,7 @@ static void test_my_from_a_group_or_remote_gives_no_warning() {
   Rig r;
   r.settings.simMy = true;
   const int warnings = espLogWarnings;
-  r.b.onGroupCommand(somfy_commands::My, 1, r.now);
+  r.b.onGroupCommand(somfy_commands::My, 1, 0, r.now);
   r.press(somfy_commands::My);
   r.wait(600);
   TEST_ASSERT_EQUAL(0, r.link.sent.size());
@@ -786,6 +1074,20 @@ int main(int argc, char **argv) {
   RUN_TEST(test_stop_from_the_web_works_through_the_echo);
   RUN_TEST(test_move_to_target_sends_a_stop_there);
   RUN_TEST(test_dropped_stop_runs_on_to_the_limit);
+  RUN_TEST(test_a_move_dropped_with_its_stop_leaves_the_shade_where_it_is);
+  RUN_TEST(test_a_dropped_stop_of_the_user_runs_on_to_the_limit);
+  RUN_TEST(test_a_stop_of_the_user_that_went_out_stays);
+  RUN_TEST(test_a_dropped_group_stop_runs_on_to_the_limit);
+  RUN_TEST(test_a_dropped_stop_of_a_tilt_runs_the_tilt_on);
+  RUN_TEST(test_a_stop_over_gpio_has_nothing_to_drop);
+  RUN_TEST(test_a_dropped_stop_and_the_my_after_it);
+  RUN_TEST(test_a_dropped_stop_with_the_tilt_move_after_it);
+  RUN_TEST(test_a_dropped_stop_with_the_favorite_after_it);
+  RUN_TEST(test_a_refused_tilt_after_a_stop_is_not_simulated);
+  RUN_TEST(test_only_stops_may_wait_for_the_radio);
+  RUN_TEST(test_a_tilt_stop_may_wait_for_the_radio);
+  RUN_TEST(test_a_move_cut_short_sets_no_favorite);
+  RUN_TEST(test_a_tilt_cut_short_sets_no_favorite);
   RUN_TEST(test_refused_stop_runs_on_to_the_limit);
   RUN_TEST(test_a_step_after_move_to_target_sends_no_stop);
   RUN_TEST(test_a_group_step_after_move_to_target_sends_no_stop);
@@ -812,6 +1114,8 @@ int main(int argc, char **argv) {
   RUN_TEST(test_group_sun_flag_needs_a_sensor);
   RUN_TEST(test_set_favorite_here_is_committed_when_all_on_air);
   RUN_TEST(test_set_favorite_dropped_keeps_the_old_one);
+  RUN_TEST(test_set_favorite_cut_short_keeps_the_old_one);
+  RUN_TEST(test_a_move_cut_short_goes_on);
   RUN_TEST(test_set_favorite_elsewhere_moves_there_first);
   RUN_TEST(test_sim_my_favorite_moves_to_it);
   RUN_TEST(test_my_command_to_the_favorite_uses_its_repeat);

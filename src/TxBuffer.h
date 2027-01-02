@@ -58,18 +58,23 @@ struct somfy_tx_job_t {
   uint8_t repeats = 0;      // Number of repeat frames after the first frame.
   uint8_t firstRepeat = 1;  // 80-bit repeat counter used for the first repeat frame.
   bool repeater = false;    // Repeater frame.  Waits for the receiver to be idle.
+  uint32_t shades = 0;      // The shades whose motors hear it, a bit each.  0 when not known, as for a repeater frame.
+  // For a stop, how long it may wait when the radio has to be set up again, see
+  // stopWaitMs().  0 for any other job.
+  uint16_t stopWaitMs = 0;
   // Set by RadioScheduler::submit().
   bool priority = false;    // May use the reserved slots.
   bool front = false;       // Queued ahead of the back.  Only for priority jobs.
   uint32_t ticket = 0;      // Matches the job's events up with it.
   uint32_t queuedAt = 0;    // millis() when it was submitted.
   uint16_t delayMs = 0;     // How long it waits after it was queued and after the job ahead of it ended.
+  uint32_t heldMs = 0;      // How long setting the radio up again has held it up, what stopWaitMs limits.
 };
 enum class tx_event_t : uint8_t {
   started,  // The job is going on air.
   finished, // Every frame of the job went on air.
-  aborted,  // The job was cut short by a flush or a radio reconfiguration.
-  dropped   // The job was flushed and will never go on air.
+  aborted,  // The job was cut short by a flush or a radio reconfiguration, or the radio stopped during it.
+  dropped   // The job was flushed, the radio doesn't transmit, or the stop is too late.  It will never go on air.
 };
 // Reported by the radio task for every queued non-repeater job.
 struct somfy_tx_event_t {

@@ -83,7 +83,8 @@
   TYPE(frequencyScan, 144, 'd', '-') \
   TYPE(repeaters, 145, 'd', '-') \
   TYPE(settingsChanged, 146, 'd', '-') \
-  TYPE(wifiNetworks, 147, 'd', '-')
+  TYPE(wifiNetworks, 147, 'd', '-') \
+  TYPE(radioState, 148, 'd', '-')
 
 // Fields, in one dictionary for every type.  FIELD(name, key, kind, default):
 // kind is b bool (sent as 1/0), i integer, n number with a fraction, s string,
@@ -255,6 +256,7 @@
   FIELD(txPower, "tp", 'i', 0) \
   FIELD(noiseDetection, "nd", 'b', 0) \
   FIELD(radioInit, "ri", 'b', 0) \
+  FIELD(radioError, "er", 's', 0) \
   FIELD(fixedPins, "fx", 'b', 0) \
   /* wifiNetworks: each network has ssid, channel and strength as above */ \
   FIELD(networks, "nw", 'l', 0) \

@@ -159,7 +159,7 @@ class LiveSource : public SyncSource {
 // Small fixed frames sent straight from async_tcp: nothing in them comes from
 // the shade model, so ADR 0002 doesn't send them through loop().
 static void sendFixed(AsyncWebSocketClient *client, void (*write)(JsonFormatter &json, void *ctx), void *ctx) {
-  char buf[192];
+  char buf[PROTO_SMALL_REPLY];
   BufferedJsonFormatter json;
   json.setBuffer(buf, sizeof(buf));
   write(json, ctx);
@@ -190,7 +190,7 @@ static void queueShadeOp(AsyncWebSocketClient *client, const proto_message_t &re
   // Nothing goes on air during a frequency scan, so say so now rather than
   // once it reaches the radio.
   if(loopItemUsesRadio(item) && somfy.transceiver.txSuspended()) {
-    replyError(client, req.id, proto_error_t::radioUnavailable, "The radio is paused");
+    replyError(client, req.id, proto_error_t::radioUnavailable, RADIO_PAUSED);
     return;
   }
   item.replyTo = {client->id(), req.id};
@@ -198,13 +198,16 @@ static void queueShadeOp(AsyncWebSocketClient *client, const proto_message_t &re
 }
 // A frame as a remote that isn't one of the shades.  It touches nothing of the
 // shade model and the radio takes jobs from any task, so it goes from here.
+// Which shades hear it is in the shade model, which only loop() may read (ADR
+// 0002), so the radio isn't told.  It still goes by the address.
 static void sendRemoteCommand(AsyncWebSocketClient *client, const proto_message_t &req, JsonObjectConst d) {
   somfy_frame_t frame;
   uint8_t repeats;
   const char *bad = parseRemoteCommandOp(d, frame, repeats);
   if(bad) { replyError(client, req.id, proto_error_t::badRequest, bad); return; }
-  if(!somfy.sendFrame(frame, repeats)) {
-    replyError(client, req.id, proto_error_t::radioUnavailable, PROTO_RADIO_REFUSED);
+  if(!somfy.sendFrame(frame, repeats, 0)) {
+    const char *why = somfy.transceiver.refusalText();
+    replyError(client, req.id, proto_error_t::radioUnavailable, why ? why : PROTO_RADIO_REFUSED);
     return;
   }
   replyOk(client, req.id);
@@ -505,12 +508,17 @@ static void sendReply(const proto_reply_to_t &to, BufferedJsonFormatter &json, c
 }
 void ProtoSocket::replyRequest(const proto_reply_to_t &to, const shade_request_t &req, shade_request_result_t result) {
   if(!onLoopTask() || to.id == 0) return;
-  char buf[192];
+  char buf[PROTO_SMALL_REPLY];
   BufferedJsonFormatter json;
   json.setBuffer(buf, sizeof(buf));
   const proto_error_t code = protoRequestError(result);
   if(code == proto_error_t::none) writeOkReply(json, to.id);
-  else writeErrorReply(json, to.id, code, protoRequestErrorDesc(req, result));
+  else {
+    // Asked right after the refusal, on the task that got it.  A fault that
+    // cleared meanwhile leaves the general text.
+    const char *why = result == shade_request_result_t::radio_refused ? somfy.transceiver.refusalText() : nullptr;
+    writeErrorReply(json, to.id, code, protoRequestErrorDesc(req, result, why));
+  }
   sendReply(to, json, buf, sizeof(buf));
 }
 
@@ -606,7 +614,7 @@ void ProtoSocket::endReply(const proto_reply_to_t &to) {
 }
 void ProtoSocket::replyRefused(const proto_reply_to_t &to, proto_error_t code, const char *desc) {
   if(!onLoopTask() || to.id == 0) return;
-  char buf[192];
+  char buf[PROTO_SMALL_REPLY];
   BufferedJsonFormatter json;
   json.setBuffer(buf, sizeof(buf));
   writeErrorReply(json, to.id, code, desc);
@@ -752,6 +760,14 @@ void ProtoSocket::settingsChanged(uint32_t savedBy, const char *section) {
     const uint32_t id = s.clientId.load();
     if(id && id != savedBy) ws.text(id, frameBuffer, eventJson.length());
   }
+}
+void ProtoSocket::radioState(bool enabled, bool ready, const char *error) {
+  if(!this->sending()) return;
+  ProtoWriter w(beginEvent(proto_type_t::radioState));
+  w.add(proto_field_t::enabled, enabled);
+  w.add(proto_field_t::radioInit, ready);
+  w.add(proto_field_t::radioError, error);
+  sendEvent();
 }
 // The client that saved the security settings, closed once its reply has
 // gone: a close frame goes ahead of the messages waiting to be sent.

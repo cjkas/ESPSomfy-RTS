@@ -34,13 +34,8 @@ void begin() {
   initialized = true;
 }
 
-bool prepareRadio(float frequency) {
+bool prepareRadio() {
   begin();
-  // This hardware profile selects only the 433 MHz RF filter path.
-  if(!(frequency >= 387.0f && frequency <= 464.0f)) {
-    ESP_LOGW(TAG, "Radio disabled: frequency is outside the selected 433 MHz band");
-    return false;
-  }
   // Arduino 3 owns these pads while SPI is active. Release that ownership
   // before the GPIO readiness probe, including when reapplying settings.
   SPI.end();
@@ -52,12 +47,12 @@ bool prepareRadio(float frequency) {
   while(digitalRead(miso) == HIGH && millis() - started < 20) delay(1);
   bool ready = digitalRead(miso) == LOW;
   digitalWrite(cs, HIGH);
-  if(!ready) ESP_LOGW(TAG, "CC1101 not ready: MISO stayed HIGH; check power/shared SPI before retrying");
+  if(!ready) ESP_LOGD(TAG, "CC1101 not ready: MISO stayed HIGH; check power/shared SPI before retrying");
   if(ready) SPI.begin(sck, miso, mosi, cs);
   return ready;
 }
 #else
 void begin() {}
-bool prepareRadio(float) { return true; }
+bool prepareRadio() { return true; }
 #endif
 }

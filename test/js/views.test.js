@@ -2,7 +2,7 @@
 // shapes.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { ProtoViews, LinkFrames } = require('../../data-src/js/views.js');
+const { ProtoViews, LinkFrames, RadioBanner, CommandErrors } = require('../../data-src/js/views.js');
 const { ProtoModel } = require('../../data-src/js/model.js');
 const { recordedSchema, deviceSections } = require('./helpers.js');
 
@@ -71,8 +71,32 @@ test('the radio section as the panel binds it, and back', () => {
     assert.equal(save.frequency, 433.42);
     // Only shown, never saved.
     assert.equal('radioInit' in save, false);
+    assert.equal('radioError' in save, false);
     assert.equal('fixedPins' in save, false);
     assert.equal('type' in save, false);
+});
+
+test('the radio banner says why the radio does not work', () => {
+    const why = 'The radio did not keep its settings';
+    assert.equal(ProtoViews.radioError(ProtoViews.radio(schema, { enabled: true, radioError: why })), why);
+    // A device that doesn't say why.
+    assert.equal(ProtoViews.radioError({ enabled: true, radioInit: false }), 'Radio Not Initialized');
+});
+
+test('a radio that only does not receive has a banner, though it sends', () => {
+    const why = 'The radio does not switch to receiving: commands are still sent, but remotes are not heard';
+    assert.equal(ProtoViews.radioError(ProtoViews.radio(schema, { enabled: true, radioError: why })), why);
+});
+
+test('a radio that works or is turned off has no banner', () => {
+    assert.equal(ProtoViews.radioError(ProtoViews.radio(schema, { enabled: true, radioInit: true })), '');
+    assert.equal(ProtoViews.radioError(ProtoViews.radio(schema, {})), '');
+});
+
+test('a radioState event clears the banner once the radio works again', () => {
+    const seen = (d) => ProtoViews.radioError(schema.fill(Object.assign({}, d), ['enabled', 'radioInit', 'radioError']));
+    assert.equal(seen({ enabled: true, radioError: 'x' }), 'x');
+    assert.equal(seen({ enabled: true, radioInit: true }), '');
 });
 
 function fakeDocument() {
@@ -110,6 +134,67 @@ test('an op refusal for the error box, with a shade validation code', () => {
         { htmlError: 'badRequest', service: 'saveShade', desc: 'Pin in use', code: -10 });
     assert.deepEqual(ProtoViews.opError('reboot', { code: 'closed', desc: 'The connection closed' }),
         { htmlError: 'closed', service: 'reboot', desc: 'The connection closed' });
+});
+
+test('the radio banner stays up long enough to read', () => {
+    const banner = new RadioBanner();
+    assert.deepEqual(banner.update('', 1000), { text: '', wait: 0 });
+    assert.deepEqual(banner.update('Lost its settings', 2000), { text: 'Lost its settings', wait: 0 });
+    // Works again 150 ms later.
+    assert.deepEqual(banner.update('', 2150), { text: 'Lost its settings', wait: 4850 });
+    assert.deepEqual(banner.update('', 7000), { text: '', wait: 0 });
+    // Up for long enough already: gone at once.
+    banner.update('Not responding', 10000);
+    assert.deepEqual(banner.update('', 40000), { text: '', wait: 0 });
+});
+test('another radio fault takes the banner over, the same one again keeps it up', () => {
+    const banner = new RadioBanner();
+    banner.update('Lost its settings', 0);
+    assert.equal(banner.update('', 100).wait, 4900);
+    banner.update('Lost its settings', 3000);
+    assert.equal(banner.update('', 3100).wait, 4900);
+    assert.deepEqual(banner.update('Not responding', 3200), { text: 'Not responding', wait: 0 });
+    assert.deepEqual(banner.update('', 3300), { text: 'Not responding', wait: 4900 });
+});
+
+// Error boxes as the UI's: closed from outside by removing the element.
+function boxes() {
+    const shown = [];
+    const errors = new CommandErrors((err) => {
+        const box = { desc: err.desc, isConnected: true, remove() { this.isConnected = false; } };
+        shown.push(box);
+        return box;
+    });
+    return { shown, errors, open: () => shown.filter((b) => b.isConnected).map((b) => b.desc) };
+}
+test('a refused command is shown when its caller has no callback', () => {
+    const { errors, open } = boxes();
+    errors.callback(undefined)(null, {});
+    assert.deepEqual(open(), []);
+    errors.callback(undefined)({ desc: 'The radio is paused' }, null);
+    assert.deepEqual(open(), ['The radio is paused']);
+});
+test('a caller with a callback gets the error itself, and nothing is shown', () => {
+    const { errors, open } = boxes();
+    const got = [];
+    const cb = (err) => got.push(err.desc);
+    assert.equal(errors.callback(cb), cb);
+    errors.callback(cb)({ desc: 'Command queue full' });
+    assert.deepEqual(got, ['Command queue full']);
+    assert.deepEqual(open(), []);
+});
+test('refused commands never stack their boxes', () => {
+    const { shown, errors, open } = boxes();
+    for (let i = 0; i < 5; i++) errors.report({ desc: 'Not responding' });
+    assert.equal(shown.length, 1);
+    // Another reason takes its place.
+    errors.report({ desc: 'The radio is paused' });
+    assert.deepEqual(open(), ['The radio is paused']);
+    // Once it is closed the same reason shows again.
+    shown[1].remove();
+    errors.report({ desc: 'The radio is paused' });
+    assert.equal(shown.length, 3);
+    assert.deepEqual(open(), ['The radio is paused']);
 });
 
 test('a remote is linked from its second valid frame', () => {

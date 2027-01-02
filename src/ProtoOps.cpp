@@ -229,10 +229,10 @@ proto_error_t protoRequestError(shade_request_result_t result) {
     default: return proto_error_t::none;
   }
 }
-const char *protoRequestErrorDesc(const shade_request_t &req, shade_request_result_t result) {
+const char *protoRequestErrorDesc(const shade_request_t &req, shade_request_result_t result, const char *radioRefusal) {
   switch(result) {
     case shade_request_result_t::not_found: return shadeRequestIsForGroup(req.type) ? "No group with that id" : "No shade with that id";
-    case shade_request_result_t::radio_refused: return PROTO_RADIO_REFUSED;
+    case shade_request_result_t::radio_refused: return radioRefusal ? radioRefusal : PROTO_RADIO_REFUSED;
     case shade_request_result_t::shade_moving: return "The shade is moving";
     case shade_request_result_t::no_tilt: return "The shade has no tilt";
     default: return nullptr;

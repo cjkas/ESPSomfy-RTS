@@ -21,19 +21,30 @@ cc1101 Driver for RC Switch. Mod by Little Satan. With permission to modify and 
 #endif
 
 // ESPSomfy-RTS: waits for the CC1101 to pull MISO low (CHIP_RDYn) before an
-// SPI access.  MISO belongs to the SPI bus by then, and Arduino 3.x logs a
-// warning on every digitalRead() of a pin another peripheral owns, so on the
-// ESP32 read the pad directly.  Gives up after 10 ms so a missing or dead
-// module can't hang the caller; the chip is ready within a few hundred us.
-static void waitMisoLow(byte pin)
+// SPI access and returns whether it did.  MISO belongs to the SPI bus by then,
+// and Arduino 3.x logs a warning on every digitalRead() of a pin another
+// peripheral owns, so on the ESP32 read the pad directly.  Gives up after
+// 10 ms so a missing or dead module can't hang the caller; the chip is ready
+// within a few hundred us.
+static bool misoHigh(byte pin)
 {
-  uint32_t start = micros();
   #ifdef ESP32
-  while(gpio_get_level((gpio_num_t)pin) && micros() - start < 10000);
+  return gpio_get_level((gpio_num_t)pin) != 0;
   #else
-  while(digitalRead(pin) && micros() - start < 10000);
+  return digitalRead(pin) != 0;
   #endif
 }
+static bool waitMisoLow(byte pin)
+{
+  uint32_t start = micros();
+  while(misoHigh(pin)) {
+    // Read once more: the caller may have been held up past the limit.
+    if(micros() - start >= 10000) return !misoHigh(pin);
+  }
+  return true;
+}
+// ESPSomfy-RTS: set once the chip didn't answer, until clearFailed().
+static bool spiFailed = false;
 
 /****************************************************************/
 #define   WRITE_BURST       0x40            //write burst
@@ -101,7 +112,7 @@ uint8_t PA_TABLE_915[10] {0x03,0x0E,0x1E,0x27,0x38,0x8E,0x84,0xCC,0xC3,0xC0,};  
 *INPUT        :none
 *OUTPUT       :none
 ****************************************************************/
-void ELECHOUSE_CC1101::SpiStart(void)
+bool ELECHOUSE_CC1101::SpiStart(void)
 {
   // initialize the SPI pins
   #ifdef ESP32
@@ -120,11 +131,41 @@ void ELECHOUSE_CC1101::SpiStart(void)
 
   // enable SPI
   #ifdef ESP32
-  SPI.begin(SCK_PIN, MISO_PIN, MOSI_PIN, SS_PIN);
+  return SPI.begin(SCK_PIN, MISO_PIN, MOSI_PIN, SS_PIN);
   #else
   SPI.begin();
+  return true;
   #endif
 }
+/****************************************************************
+*FUNCTION NAME:SpiSelect
+*FUNCTION     :ESPSomfy-RTS: starts the SPI and selects the chip.  False when
+*              it doesn't answer: the chip is deselected again, the SPI ended
+*              and nothing may be transferred.  Every access fails at once
+*              from then on, until clearFailed(), so a dead chip costs one
+*              wait and not one for each register.
+*INPUT        :none
+*OUTPUT       :whether the chip is ready for a transfer
+****************************************************************/
+bool ELECHOUSE_CC1101::SpiSelect(void)
+{
+  if(spiFailed) return false;
+  if(SpiStart()) {
+    digitalWrite(SS_PIN, LOW);
+    if(waitMisoLow(MISO_PIN)) return true;
+  }
+  SpiFail();
+  return false;
+}
+void ELECHOUSE_CC1101::SpiFail(void)
+{
+  digitalWrite(SS_PIN, HIGH);
+  SpiEnd();
+  spiFailed = true;
+}
+bool ELECHOUSE_CC1101::failed(void) { return spiFailed; }
+void ELECHOUSE_CC1101::clearFailed(void) { spiFailed = false; }
+byte ELECHOUSE_CC1101::paOn(void) { return PA_TABLE[1]; }
 /****************************************************************
 *FUNCTION NAME:SpiEnd
 *FUNCTION     :spi communication disable
@@ -171,9 +212,9 @@ void ELECHOUSE_CC1101::Reset (void)
 	digitalWrite(SS_PIN, HIGH);
 	delay(1);
 	digitalWrite(SS_PIN, LOW);
-	waitMisoLow(MISO_PIN);
+	if(!waitMisoLow(MISO_PIN)) { SpiFail(); return; }
   SPI.transfer(CC1101_SRES);
-  waitMisoLow(MISO_PIN);
+  if(!waitMisoLow(MISO_PIN)) { SpiFail(); return; }
 	digitalWrite(SS_PIN, HIGH);
 }
 /****************************************************************
@@ -185,12 +226,14 @@ void ELECHOUSE_CC1101::Reset (void)
 void ELECHOUSE_CC1101::Init(void)
 {
   setSpi();
-  SpiStart();                   //spi initialization
+  if(spiFailed) return;
+  if(!SpiStart()) { SpiFail(); return; }  //spi initialization
   digitalWrite(SS_PIN, HIGH);
   // ESPSomfy-RTS: no digitalWrite() on SCK and MOSI here.  SpiStart() has
   // handed them to the SPI bus, so Arduino 3.x refused the writes and logged
   // an error; the bus already idles SCK and MOSI.
   Reset();                    //CC1101 reset
+  if(spiFailed) return;
   RegConfigSettings();            //CC1101 register config
   SpiEnd();
 }
@@ -202,9 +245,7 @@ void ELECHOUSE_CC1101::Init(void)
 ****************************************************************/
 void ELECHOUSE_CC1101::SpiWriteReg(byte addr, byte value)
 {
-  SpiStart();
-  digitalWrite(SS_PIN, LOW);
-  waitMisoLow(MISO_PIN);
+  if(!SpiSelect()) return;
   SPI.transfer(addr);
   SPI.transfer(value); 
   digitalWrite(SS_PIN, HIGH);
@@ -219,10 +260,8 @@ void ELECHOUSE_CC1101::SpiWriteReg(byte addr, byte value)
 void ELECHOUSE_CC1101::SpiWriteBurstReg(byte addr, byte *buffer, byte num)
 {
   byte i, temp;
-  SpiStart();
   temp = addr | WRITE_BURST;
-  digitalWrite(SS_PIN, LOW);
-  waitMisoLow(MISO_PIN);
+  if(!SpiSelect()) return;
   SPI.transfer(temp);
   for (i = 0; i < num; i++)
   {
@@ -239,9 +278,7 @@ void ELECHOUSE_CC1101::SpiWriteBurstReg(byte addr, byte *buffer, byte num)
 ****************************************************************/
 void ELECHOUSE_CC1101::SpiStrobe(byte strobe)
 {
-  SpiStart();
-  digitalWrite(SS_PIN, LOW);
-  waitMisoLow(MISO_PIN);
+  if(!SpiSelect()) return;
   SPI.transfer(strobe);
   digitalWrite(SS_PIN, HIGH);
   SpiEnd();
@@ -255,10 +292,8 @@ void ELECHOUSE_CC1101::SpiStrobe(byte strobe)
 byte ELECHOUSE_CC1101::SpiReadReg(byte addr) 
 {
   byte temp, value;
-  SpiStart();
   temp = addr| READ_SINGLE;
-  digitalWrite(SS_PIN, LOW);
-  waitMisoLow(MISO_PIN);
+  if(!SpiSelect()) return 0;
   SPI.transfer(temp);
   value=SPI.transfer(0);
   digitalWrite(SS_PIN, HIGH);
@@ -275,10 +310,11 @@ byte ELECHOUSE_CC1101::SpiReadReg(byte addr)
 void ELECHOUSE_CC1101::SpiReadBurstReg(byte addr, byte *buffer, byte num)
 {
   byte i,temp;
-  SpiStart();
   temp = addr | READ_BURST;
-  digitalWrite(SS_PIN, LOW);
-  waitMisoLow(MISO_PIN);
+  if(!SpiSelect()) {
+    for(i=0;i<num;i++) buffer[i]=0;
+    return;
+  }
   SPI.transfer(temp);
   for(i=0;i<num;i++)
   {
@@ -297,10 +333,8 @@ void ELECHOUSE_CC1101::SpiReadBurstReg(byte addr, byte *buffer, byte num)
 byte ELECHOUSE_CC1101::SpiReadStatus(byte addr) 
 {
   byte value,temp;
-  SpiStart();
   temp = addr | READ_BURST;
-  digitalWrite(SS_PIN, LOW);
-  waitMisoLow(MISO_PIN);
+  if(!SpiSelect()) return 0;
   SPI.transfer(temp);
   value=SPI.transfer(0);
   digitalWrite(SS_PIN, HIGH);

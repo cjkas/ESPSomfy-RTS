@@ -55,6 +55,12 @@ class ProtoViews {
         }
         return fields;
     }
+    // What the radio banner says, from the radio section or a radioState event:
+    // why the radio doesn't work, '' when it does or is turned off.
+    static radioError(config) {
+        if (config.radioInit || !config.enabled) return '';
+        return config.radioError || 'Radio Not Initialized';
+    }
     // Where the radio is wired to the board (config.fixedPins) its six pins
     // can't be changed: the pin selects are disabled and the note shown.
     static showRadioPins(doc, fixed) {
@@ -77,7 +83,7 @@ class ProtoViews {
 ProtoViews.WIFI = ['ssid', 'hasPassphrase', 'roaming', 'hidden'];
 ProtoViews.ETHERNET = ['boardType', 'phyType', 'CLKMode', 'phyAddress', 'PWRPin', 'MDCPin', 'MDIOPin'];
 // The radio fields the device only sends.
-ProtoViews.RADIO_SHOWN = ['radioInit', 'fixedPins'];
+ProtoViews.RADIO_SHOWN = ['radioInit', 'radioError', 'fixedPins'];
 ProtoViews.RADIO_PIN_SELECTS = ['selTransSCKPin', 'selTransCSNPin', 'selTransMOSIPin', 'selTransMISOPin', 'selTransTXPin', 'selTransRXPin'];
 ProtoViews.RADIO_PINS_NOTE = 'divRadioPinsFixed';
 ProtoViews.IP = ['dhcp', 'ip', 'gateway', 'subnet', 'dns1', 'dns2'];
@@ -89,7 +95,7 @@ ProtoViews.SETTINGS = {
     mqtt: ['enabled', 'pubDisco', 'protocol', 'hostname', 'port', 'username', 'hasPassword', 'rootTopic', 'discoTopic'],
     security: ['securityType', 'username', 'hasPassword', 'hasPin'],
     radio: ['bitLength', 'proto', 'enabled', 'TXPin', 'RXPin', 'SCKPin', 'MOSIPin', 'MISOPin', 'CSNPin', 'frequency', 'rxBandwidth',
-        'deviation', 'txPower', 'noiseDetection', 'radioInit', 'fixedPins']
+        'deviation', 'txPower', 'noiseDetection', 'radioInit', 'radioError', 'fixedPins']
 };
 // Picks the frame a remote or repeater is linked from.  A frame the device
 // decoded as invalid has a random address, and with only a 4-bit checksum
@@ -111,4 +117,50 @@ class LinkFrames {
     }
 }
 LinkFrames.LINK_WINDOW_MS = 2000;
-if (typeof module !== 'undefined' && module.exports) module.exports = { ProtoViews, LinkFrames };
+// The radio banner's text.  A radio that stopped while it sent usually works
+// again a moment later, but the command may not have been heard, so the banner
+// stays long enough to read.
+class RadioBanner {
+    constructor() {
+        this.text = '';
+        this.since = 0;
+    }
+    // error as ProtoViews.radioError gives it, now in ms.  Returns the text to
+    // show, '' for no banner, and in how many ms to ask again, 0 for not at all.
+    update(error, now) {
+        if (error) {
+            this.since = now;
+            this.text = error;
+            return { text: error, wait: 0 };
+        }
+        const wait = this.text ? this.since + RadioBanner.MIN_SHOWN_MS - now : 0;
+        if (wait > 0) return { text: this.text, wait: wait };
+        this.text = '';
+        return { text: '', wait: 0 };
+    }
+}
+RadioBanner.MIN_SHOWN_MS = 5000;
+// Says why a command was refused, in one error box however many were: a held or
+// tapped button sends several, and a touch also counts as a mouse press.
+// show(err) opens a box and returns its element.
+class CommandErrors {
+    constructor(show) {
+        this.show = show;
+        this.box = null;
+        this.desc = '';
+    }
+    report(err) {
+        if (this.box && this.box.isConnected) {
+            if (err.desc === this.desc) return;
+            this.box.remove();
+        }
+        this.desc = err.desc;
+        this.box = this.show(err);
+    }
+    // What a command calls back: the caller's own callback, which then has to
+    // show the error, or one that does.
+    callback(cb) {
+        return typeof cb === 'function' ? cb : (err) => { if (err) this.report(err); };
+    }
+}
+if (typeof module !== 'undefined' && module.exports) module.exports = { ProtoViews, LinkFrames, RadioBanner, CommandErrors };

@@ -14,7 +14,7 @@ The module that owns the radio jobs waiting for, or on, the air. It decides thei
 What submitting a radio job returns: the job's sequence number, 0 when the radio refused it. Every event about the job carries it. A command that went out over GPIO, not the radio, has ticket 0.
 
 **Back job / front job**
-A job normally joins the back of the queue. A *priority* job (a stop) goes to the front, unless an earlier job from the same remote is still waiting. Overtaking that job would put the remote's rolling codes out of order, and the motor would reject the older frame.
+A job normally joins the back of the queue. A *priority* job (a stop at a position) goes to the front, unless an earlier job from the same remote is still waiting. Overtaking that job would put the remote's rolling codes out of order, and the motor would reject the older frame.
 
 **Delayed job**
 A job that must wait a given time after it was queued and after the transmission ahead of it ended, so the motor has settled (for example the long press that stores a favorite). It holds up the jobs behind it, but front jobs may overtake it while it waits.
@@ -26,7 +26,13 @@ Drops every waiting job (each gets a *dropped* event) and stops the job on air a
 Stops the radio taking jobs for a reason (frequency scan, OTA). Suspending flushes; while suspended, new jobs are refused.
 
 **Job outcome**
-Every job we submit gets exactly one *started* event, unless it is dropped before going on air. It then ends with exactly one of *finished* (every frame went on air), *aborted* (cut short) or *dropped* (never went on air).
+Every job we submit gets exactly one *started* event, unless it is dropped before going on air, by a flush, because the radio does not transmit, or as a *waiting stop* that is too late. It then ends with exactly one of *finished* (every frame went on air), *aborted* (cut short) or *dropped* (never went on air). A job dropped for the radio, or for being too late, takes the waiting jobs of its remote with it, and those for a shade that missed one: a motor that missed an Up would take the My after it as go to your favorite. A job the radio stopped transmitting during is *aborted* too. The shade keeps a move that was aborted, since the motor may have heard its first frames, but not a favorite, which takes the whole long press. A shade whose stop is *dropped* runs on to its limit, as its motor does.
+
+**Waiting stop**
+A My that stops a moving shade, at a position or from the user, while the radio has a recoverable fault. Where any other job is refused it is queued, and the radio is set up again for it first. It is too late, and dropped, once setting the radio up has held it up for half of the time the motor needs to its limit, or 2 seconds. Waiting for the jobs ahead of it doesn't count. A late My is dropped because a My to a motor that has stopped means go to your favorite. When setting the radio up fails, it is dropped and later stops are refused until the radio works again. A group's My doesn't wait.
+
+**Radio fault**
+Why the radio can't be used: it doesn't answer, lost its settings, won't transmit, and so on. While there is one, jobs are refused, so they use up no rolling codes. There are two exceptions: a generic radio that only doesn't receive still sends, and a *waiting stop* is queued. Most faults are *recoverable*: the radio task sets the radio up again every 30 seconds, and sooner after a refused or dropped command, or when it stopped transmitting during a job. Such a job ends as *aborted* and isn't sent again: the motor may have heard its first frames.
 
 **Rolling code**
 The per-remote counter in every Somfy frame. A motor ignores any frame whose code is not newer than the last one it accepted, so a remote's frames must go on air in the order their codes were assigned.

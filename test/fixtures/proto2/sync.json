@@ -267,6 +267,10 @@
     [
      147,
      "wifiNetworks"
+    ],
+    [
+     148,
+     "radioState"
     ]
    ],
    "F": [
@@ -1164,6 +1168,12 @@
      "ri",
      "radioInit",
      "b",
+     0
+    ],
+    [
+     "er",
+     "radioError",
+     "s",
      0
     ],
     [

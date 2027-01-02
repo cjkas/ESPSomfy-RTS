@@ -32,6 +32,7 @@ uint32_t RadioScheduler::submit(somfy_tx_job_t &job, bool priority, uint16_t del
   job.front = priority && !job.repeater && !this->waitingFor(job.frame.remoteAddress);
   job.queuedAt = now;
   job.delayMs = delayMs;
+  job.heldMs = 0;
   // Front jobs go out in the order they came, ahead of the back.
   uint8_t at = this->count;
   if(job.front) {
@@ -86,6 +87,23 @@ bool RadioScheduler::next(uint32_t now, somfy_tx_job_t &job, uint32_t &waitMs) {
   this->takenJob = job;
   return true;
 }
+void RadioScheduler::recovering(bool on, uint32_t now) {
+  if(on) {
+    this->recoverySince = now;
+    return;
+  }
+  // A job queued meanwhile waited for less of it.
+  const uint32_t took = now - this->recoverySince;
+  auto hold = [now, took](somfy_tx_job_t &job) {
+    const uint32_t age = now - job.queuedAt;
+    job.heldMs += age < took ? age : took;
+  };
+  for(uint8_t i = 0; i < this->count; i++) hold(this->jobs[i]);
+  hold(this->takenJob);
+}
+bool RadioScheduler::mayStart(uint32_t ticket) const {
+  return this->keepSending(ticket) && !this->tooLate(this->takenJob);
+}
 bool RadioScheduler::start(uint32_t ticket, uint32_t now) {
   if(ticket == 0 || ticket != this->taken) return false;
   if(this->takenFlushed) {
@@ -94,8 +112,31 @@ bool RadioScheduler::start(uint32_t ticket, uint32_t now) {
     this->taken = 0;
     return false;
   }
+  if(this->tooLate(this->takenJob)) {
+    this->drop(ticket, now);
+    return false;
+  }
   this->post(tx_event_t::started, this->takenJob, now);
   return true;
+}
+void RadioScheduler::drop(uint32_t ticket, uint32_t now) {
+  if(ticket == 0 || ticket != this->taken) return;
+  this->post(tx_event_t::dropped, this->takenJob, now);
+  this->taken = 0;
+  uint32_t missed = this->takenJob.shades;
+  uint8_t kept = 0;
+  for(uint8_t i = 0; i < this->count; i++) {
+    const somfy_tx_job_t &job = this->jobs[i];
+    if(job.repeater == this->takenJob.repeater &&
+      (job.frame.remoteAddress == this->takenJob.frame.remoteAddress || (job.shades & missed))) {
+      this->post(tx_event_t::dropped, job, now);
+      missed |= job.shades;
+      continue;
+    }
+    if(kept != i) this->jobs[kept] = job;
+    kept++;
+  }
+  this->count = kept;
 }
 bool RadioScheduler::keepSending(uint32_t ticket) const {
   return ticket != 0 && ticket == this->taken && !this->takenFlushed;

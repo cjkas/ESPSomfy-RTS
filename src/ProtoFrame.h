@@ -20,6 +20,8 @@ void beginFrame(JsonFormatter &json, proto_type_t type, uint32_t id = 0);
 void endFrame(JsonFormatter &json);
 // A reply that says ok.
 void writeOkReply(JsonFormatter &json, uint32_t id);
+// Room for a reply that carries no more than an error's text.
+#define PROTO_SMALL_REPLY 192
 // A reply carrying an error.
 void writeErrorReply(JsonFormatter &json, uint32_t id, proto_error_t code, const char *desc);
 // hello: the firmware version and the schema hash.

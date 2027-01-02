@@ -27,8 +27,12 @@ constexpr uint8_t nrfCS = 44;
 constexpr uint8_t nrfCE = 43;
 constexpr uint8_t backlight = 21;
 
+// Whether the board's radio can use the frequency (MHz).  The LILYGO's hardware
+// profile selects only the 433 MHz RF filter path.
+constexpr bool frequencyUsable(float mhz) { return !integratedRadio || (mhz >= 387.0f && mhz <= 464.0f); }
+
 void begin();
-bool prepareRadio(float frequency);
+bool prepareRadio();
 
 // Whether the board's own hardware uses this pad.  Pure, so it is unit tested
 // on the PC (pio test -e native).

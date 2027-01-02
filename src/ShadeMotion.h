@@ -20,6 +20,18 @@ int8_t displayPosition(float pos, bool flip);
 int8_t requestedFavoriteTilt(int8_t requestTilt, tilt_types tilt, float myTiltPos, bool flip);
 // Where a shade (or its tilt) moving in dir ends up when nothing stops it.
 float limitTarget(int8_t dir);
+// How long the motor of a shade at pos and tiltPos, moving its tilt or its lift
+// in dir, still runs when nothing stops it.  An integrated tilt is one motor: it
+// turns the slats to the end and then moves the lift to its limit.
+uint32_t travelLeftMs(tilt_types tiltType, float pos, float tiltPos, int8_t dir, bool tilt,
+    uint32_t upTime, uint32_t downTime, uint32_t tiltTime);
+// The longest a stop waits for a radio that has to be set up again.
+#define STOP_MAX_WAIT_MS 2000
+// How long a stop may wait, from what travelLeftMs() says.  A My that reaches a
+// motor already at its limit sends it to its favorite, and the travel times are
+// only what the user measured, so the stop gets half of the time left.  0 when
+// it can't wait.
+uint16_t stopWaitMs(uint32_t leftMs);
 // Where a step command moves a shade (or its tilt) from pos, in out.  dir > 0
 // steps toward 100 and dir < 0 toward 0.  A step is stepSize * frameStepSize
 // ms of the travelMs a full travel takes in that direction.  False when
@@ -86,33 +98,51 @@ struct ShadeTxActions {
   bool restoreMy = false;
   float myOldPos = -1.0f;
   float myOldTiltPos = -1.0f;
+  // The move to the position to store as favorite was cut short, so the motor
+  // may not be there when the shade is: don't store it.
+  bool forgetMy = false;
   // The stop never went on air, so the motor runs on to its end limit from
   // where and when it should have stopped.
   bool runToLimit = false;
   int8_t limitDir = 0;
   bool limitTilt = false;
   uint32_t limitSince = 0;
-  bool any() const { return startMovement || cancelMovement || commitMy || restoreMy || runToLimit; }
+  bool any() const { return startMovement || cancelMovement || commitMy || restoreMy || forgetMy || runToLimit; }
 };
-// The radio jobs a shade waits on to find out what its motor really did.
+// The radio jobs a shade waits on to find out what its motor really did.  One
+// stop is followed at a time, the last.
 struct ShadeTxState {
   // Radio job that set the shade moving.  The simulated position is held
   // until it goes on air.
   TxHold hold;
-  // Stop sent when the simulated target was reached.  If it never goes on
-  // air the motor runs on to its end limit.  0 once an event for it arrived.
+  // Stop sent when the simulated target was reached, or by the user.  If it
+  // never goes on air the motor runs on to its end limit.  0 once an event for
+  // it arrived.
   uint32_t stopTicket = 0;
   uint32_t stopAt = 0;
   int8_t stopDir = 0;
   bool stopTilt = false;
+  // The job that starts the move it stops, when that wasn't on air yet.  0 when
+  // the motor was running.
+  uint32_t stopAfter = 0;
+  // The newest job since that may move the shade, until it goes on air.
+  uint32_t lastMove = 0;
+  // The stop never went on air but lastMove may still reach the running motor.
+  bool stopLost = false;
   // Command telling the motor to store the favorite.  The favorite is only
   // committed once all of it is on air and restored if it never is.
   uint32_t myTicket = 0;
   float myOldPos = -1.0f;
   float myOldTiltPos = -1.0f;
+  // The move to the position that is to become the favorite, until it ended.
+  uint32_t toMyTicket = 0;
+  // A job that may set the shade moving was queued.  moving as for TxHold::mark().
+  void moveQueued(uint32_t ticket, bool moving, uint32_t now);
   void stopSent(uint32_t ticket, uint32_t now, int8_t dir, bool tilt);
   void setMySent(uint32_t ticket, float oldPos, float oldTiltPos);
-  // What to do about evt.  moving is whether the shade is moving now.
+  // What to do about evt.  moving is whether the shade is heading somewhere now.
   ShadeTxActions onEvent(const somfy_tx_event_t &evt, bool moving);
+  private:
+    void runOn(ShadeTxActions &act) const;
 };
 #endif

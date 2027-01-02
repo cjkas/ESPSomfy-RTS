@@ -141,6 +141,74 @@ static void test_stop_aborted_does_not_run_on() {
   TEST_ASSERT_FALSE(tx.onEvent(evt(tx_event_t::aborted, 12), IDLE).any());
 }
 
+static void test_a_stop_of_a_move_that_never_started_stops_nothing() {
+  ShadeTxState tx = heldBy(7);
+  tx.stopSent(12, 5000, DOWN, false);
+  TEST_ASSERT_TRUE(tx.onEvent(evt(tx_event_t::dropped, 7), IDLE).cancelMovement);
+  TEST_ASSERT_FALSE(tx.onEvent(evt(tx_event_t::dropped, 12), IDLE).any());
+}
+static void test_a_stop_dropped_after_its_move_started_runs_on_from_there() {
+  // The stop was queued while the move still waited, so the motor started later.
+  ShadeTxState tx = heldBy(7);
+  tx.stopSent(12, 5000, DOWN, false);
+  // The shade is at its target by then, so the hold is gone.
+  tx.hold.clear();
+  tx.onEvent(evt(tx_event_t::started, 7, 5600), IDLE);
+  ShadeTxActions act = tx.onEvent(evt(tx_event_t::dropped, 12, 6000), IDLE);
+  TEST_ASSERT_TRUE(act.runToLimit);
+  TEST_ASSERT_EQUAL_UINT32(5600, act.limitSince);
+}
+static void test_a_stop_and_the_move_after_it_both_dropped_runs_on() {
+  // A My to stop and then one to the favorite: the motor got neither.
+  ShadeTxState tx;
+  tx.stopSent(12, 5000, DOWN, false);
+  tx.moveQueued(13, IDLE, 5100);
+  TEST_ASSERT_FALSE(tx.onEvent(evt(tx_event_t::dropped, 12), MOVING).any());
+  ShadeTxActions act = tx.onEvent(evt(tx_event_t::dropped, 13), MOVING);
+  TEST_ASSERT_TRUE(act.cancelMovement);
+  TEST_ASSERT_TRUE(act.runToLimit);
+  TEST_ASSERT_EQUAL_INT8(DOWN, act.limitDir);
+  TEST_ASSERT_EQUAL_UINT32(5000, act.limitSince);
+}
+static void test_a_dropped_stop_is_forgotten_once_the_next_move_starts() {
+  ShadeTxState tx;
+  tx.stopSent(12, 5000, DOWN, false);
+  tx.moveQueued(13, IDLE, 5100);
+  tx.onEvent(evt(tx_event_t::dropped, 12), MOVING);
+  TEST_ASSERT_FALSE(tx.onEvent(evt(tx_event_t::started, 13, 5300), MOVING).runToLimit);
+  TEST_ASSERT_FALSE(tx.onEvent(evt(tx_event_t::aborted, 13), MOVING).any());
+}
+static void test_the_last_of_two_stops_is_followed() {
+  ShadeTxState tx;
+  tx.stopSent(12, 5000, DOWN, false);
+  tx.stopSent(14, 6000, UP, true);
+  TEST_ASSERT_FALSE(tx.onEvent(evt(tx_event_t::dropped, 12), IDLE).any());
+  ShadeTxActions act = tx.onEvent(evt(tx_event_t::dropped, 14), IDLE);
+  TEST_ASSERT_TRUE(act.runToLimit);
+  TEST_ASSERT_EQUAL_INT8(UP, act.limitDir);
+  TEST_ASSERT_TRUE(act.limitTilt);
+}
+
+/*********************************************************************
+ * How long a stop may wait
+ ********************************************************************/
+static void test_travel_left_before_the_motor_stops_by_itself() {
+  // 20 s up, 10 s down, 2 s for the tilt.
+  TEST_ASSERT_EQUAL_UINT32(6000, travelLeftMs(tilt_types::none, 40, 0, DOWN, false, 20000, 10000, 2000));
+  TEST_ASSERT_EQUAL_UINT32(8000, travelLeftMs(tilt_types::none, 40, 0, UP, false, 20000, 10000, 2000));
+  TEST_ASSERT_EQUAL_UINT32(1500, travelLeftMs(tilt_types::tiltmotor, 40, 25, DOWN, true, 20000, 10000, 2000));
+  // One motor turns the slats and then goes on with the lift.
+  TEST_ASSERT_EQUAL_UINT32(7500, travelLeftMs(tilt_types::integrated, 40, 25, DOWN, true, 20000, 10000, 2000));
+  TEST_ASSERT_EQUAL_UINT32(0, travelLeftMs(tilt_types::none, 100, 0, DOWN, false, 20000, 10000, 2000));
+}
+static void test_a_stop_waits_for_half_of_the_travel_left_at_most() {
+  TEST_ASSERT_EQUAL_UINT16(300, stopWaitMs(600));
+  TEST_ASSERT_EQUAL_UINT16(STOP_MAX_WAIT_MS, stopWaitMs(60000));
+  TEST_ASSERT_EQUAL_UINT16(STOP_MAX_WAIT_MS, stopWaitMs(0xFFFFFFFFu));
+  // At its limit: a My now means go to your favorite.
+  TEST_ASSERT_EQUAL_UINT16(0, stopWaitMs(0));
+}
+
 /*********************************************************************
  * Edge cases
  ********************************************************************/
@@ -154,6 +222,18 @@ static void test_one_event_for_the_held_job_and_the_favorite() {
   TEST_ASSERT_TRUE(act.restoreMy);
   TEST_ASSERT_FALSE(tx.hold.held());
   TEST_ASSERT_EQUAL_UINT32(0, tx.myTicket);
+}
+static void test_a_cut_short_move_to_the_favorite_forgets_it() {
+  for(tx_event_t end : {tx_event_t::finished, tx_event_t::aborted}) {
+    ShadeTxState tx = heldBy(7);
+    tx.toMyTicket = 7;
+    TEST_ASSERT_FALSE(tx.onEvent(evt(tx_event_t::started, 7, 100), MOVING).forgetMy);
+    const ShadeTxActions act = tx.onEvent(evt(end, 7, 400), MOVING);
+    TEST_ASSERT_EQUAL(end == tx_event_t::aborted, act.forgetMy);
+    // The move goes on.
+    TEST_ASSERT_FALSE(act.cancelMovement);
+    TEST_ASSERT_EQUAL_UINT32(0, tx.toMyTicket);
+  }
 }
 static void test_ticket_zero_is_ignored() {
   ShadeTxState tx;
@@ -232,7 +312,15 @@ int main(int argc, char **argv) {
   RUN_TEST(test_stop_dropped_after_moving_again_does_nothing);
   RUN_TEST(test_stop_on_air_does_nothing);
   RUN_TEST(test_stop_aborted_does_not_run_on);
+  RUN_TEST(test_a_stop_of_a_move_that_never_started_stops_nothing);
+  RUN_TEST(test_a_stop_dropped_after_its_move_started_runs_on_from_there);
+  RUN_TEST(test_a_stop_and_the_move_after_it_both_dropped_runs_on);
+  RUN_TEST(test_a_dropped_stop_is_forgotten_once_the_next_move_starts);
+  RUN_TEST(test_the_last_of_two_stops_is_followed);
+  RUN_TEST(test_travel_left_before_the_motor_stops_by_itself);
+  RUN_TEST(test_a_stop_waits_for_half_of_the_travel_left_at_most);
   RUN_TEST(test_one_event_for_the_held_job_and_the_favorite);
+  RUN_TEST(test_a_cut_short_move_to_the_favorite_forgets_it);
   RUN_TEST(test_ticket_zero_is_ignored);
   RUN_TEST(test_other_jobs_are_ignored);
   RUN_TEST(test_limitTarget);

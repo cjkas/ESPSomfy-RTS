@@ -25,7 +25,7 @@ static settings_section_t sectionOf(settings_part_t part) {
 // What a save may set.  lo..hi is a whole number's range, a number's in
 // hundredths, and hi a string's longest length: what the setting holds, so the
 // route's fromJSON neither cuts it short nor wraps it.  The has* fields and
-// radioInit and fixedPins are only ever sent.
+// radioInit, radioError and fixedPins are only ever sent.
 struct settings_field_t {
   settings_part_t part;
   proto_field_t field;

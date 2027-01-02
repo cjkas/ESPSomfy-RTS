@@ -11,6 +11,14 @@ struct StubSPI {
     active = true; begins++; sck = s; miso = mi; mosi = mo; cs = c;
     stubGpioLog.push_back({StubGpioEvent::SpiBegin, 0, 0});
   }
+  // The CC1101 driver's: begin() on the pins set by pinMode, and transfers,
+  // logged and answered with what the test set, or by its made-up chip.
+  std::vector<uint8_t> sent;
+  uint8_t answer = 0;
+  uint8_t (*chip)(uint8_t) = nullptr;
+  void begin() { active = true; begins++; }
+  uint8_t transfer(uint8_t v) { sent.push_back(v); return chip ? chip(v) : answer; }
+  void endTransaction() {}
   void end() {
     active = false; ends++;
     stubGpioLog.push_back({StubGpioEvent::SpiEnd, 0, 0});
