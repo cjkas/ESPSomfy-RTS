@@ -68,7 +68,7 @@ struct somfy_tx_job_t {
   uint32_t ticket = 0;      // Matches the job's events up with it.
   uint32_t queuedAt = 0;    // millis() when it was submitted.
   uint16_t delayMs = 0;     // How long it waits after it was queued and after the job ahead of it ended.
-  bool heldUp = false;      // The radio was set up again while it waited, so stopWaitMs counts.
+  uint32_t heldMs = 0;      // How long setting the radio up again has held it up, what stopWaitMs limits.
 };
 enum class tx_event_t : uint8_t {
   started,  // The job is going on air.

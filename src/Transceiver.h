@@ -87,7 +87,9 @@ class Transceiver {
     // Only touched under the TX queue lock.
     RadioScheduler sched;
     void startTxTask();
-    // These five are called with the radio lock held.
+    // Called with the radio lock held: the next five, leaveTransmit(),
+    // transmitJob(), sentFault(), transmitFailed() and beginTransmit().
+
     // Publishes what the radio's setup or a transmission found, and logs it
     // when it changed.
     void setFault(radio_fault_t fault);

@@ -846,7 +846,7 @@ radio_fault_t Transceiver::recover() {
   this->_recoveryAsked = false;
   {
     TxQueueLock qlock;
-    this->sched.recovering(true);
+    this->sched.recovering(true, millis());
   }
   // Trying to transmit puts nothing on air: the TX pin is low, which is no
   // carrier.
@@ -857,7 +857,7 @@ radio_fault_t Transceiver::recover() {
   this->_recoveryFailed = !radioSends(BoardProfile::integratedRadio, fault);
   this->setFault(fault);
   TxQueueLock qlock;
-  this->sched.recovering(false);
+  this->sched.recovering(false, millis());
   return fault;
 }
 bool Transceiver::mayTransmit() const {
@@ -1067,7 +1067,7 @@ void Transceiver::runJob(somfy_tx_job_t &job) {
       // The queue may have been flushed while we waited, or a stop have waited
       // too long to set the radio up for it.
       TxQueueLock qlock;
-      start = this->sched.mayStart(job.ticket, millis());
+      start = this->sched.mayStart(job.ticket);
     }
     // Before the job counts as started, so a radio that doesn't transmit drops
     // it and its shade stays where it is.

@@ -417,10 +417,10 @@ static void test_a_stop_goes_out_once_the_radio_is_back() {
   somfy_tx_job_t job;
   uint32_t waitMs;
   TEST_ASSERT_TRUE(s.next(1050, job, waitMs));
-  TEST_ASSERT_TRUE(s.mayStart(stop, 1050));
-  s.recovering(true);
-  s.recovering(false);
-  TEST_ASSERT_TRUE(s.mayStart(stop, 1500));
+  TEST_ASSERT_TRUE(s.mayStart(stop));
+  s.recovering(true, 1050);
+  s.recovering(false, 1500);
+  TEST_ASSERT_TRUE(s.mayStart(stop));
   TEST_ASSERT_TRUE(s.start(stop, 1500));
   s.ended(stop, true, 1700);
   assertEvent(s, tx_event_t::started, stop);
@@ -434,10 +434,10 @@ static void test_a_stop_held_up_too_long_is_dropped_with_what_follows() {
   const uint32_t other = submit(s, REMOTE_B, 1000);
   somfy_tx_job_t job;
   uint32_t waitMs;
-  TEST_ASSERT_TRUE(s.next(1050, job, waitMs));
-  s.recovering(true);
-  s.recovering(false);
-  TEST_ASSERT_FALSE(s.mayStart(stop, 1501));
+  TEST_ASSERT_TRUE(s.next(1000, job, waitMs));
+  s.recovering(true, 1000);
+  s.recovering(false, 1501);
+  TEST_ASSERT_FALSE(s.mayStart(stop));
   TEST_ASSERT_FALSE(s.start(stop, 1501));
   assertEvent(s, tx_event_t::dropped, stop);
   assertEvent(s, tx_event_t::dropped, tilt);
@@ -447,15 +447,47 @@ static void test_a_stop_held_up_too_long_is_dropped_with_what_follows() {
 static void test_stops_queued_before_and_during_a_recovery_are_held_up() {
   RadioScheduler s;
   const uint32_t before = submitStop(s, REMOTE_A, 0, 500);
-  s.recovering(true);
-  const uint32_t during = submitStop(s, REMOTE_B, 100, 500);
-  s.recovering(false);
-  const uint32_t after = submitStop(s, 0x333333, 150, 500);
-  // The last one only waits for the radio as it always did.
-  for(uint32_t t : {before, during, after}) TEST_ASSERT_EQUAL_UINT32(t, runNext(s, 5000));
+  s.recovering(true, 100);
+  const uint32_t early = submitStop(s, REMOTE_B, 150, 500);
+  const uint32_t late = submitStop(s, 0x333333, 400, 500);
+  s.recovering(false, 700);
+  const uint32_t after = submitStop(s, 0x444444, 750, 500);
+  // Held up for 600, 550, 300 and 0 ms.
+  for(uint32_t t : {before, early, late, after}) TEST_ASSERT_EQUAL_UINT32(t, runNext(s, 5000));
   assertEvent(s, tx_event_t::dropped, before);
-  assertEvent(s, tx_event_t::dropped, during);
+  assertEvent(s, tx_event_t::dropped, early);
+  assertEvent(s, tx_event_t::started, late);
+  assertEvent(s, tx_event_t::finished, late);
   assertEvent(s, tx_event_t::started, after);
+}
+static void test_stops_in_a_queue_go_out_after_a_short_recovery() {
+  // Each job takes 400 ms, so the last ones wait far longer than stopWaitMs,
+  // but not for the radio.
+  RadioScheduler s;
+  uint32_t stops[12];
+  for(uint8_t i = 0; i < 12; i++) {
+    somfy_tx_job_t job = makeJob(100 + i, somfy_commands::My);
+    job.stopWaitMs = 2000;
+    stops[i] = s.submit(job, false, 0, 1000);
+    TEST_ASSERT_NOT_EQUAL(0, stops[i]);
+  }
+  s.recovering(true, 1000);
+  s.recovering(false, 1100);
+  for(uint8_t i = 0; i < 12; i++) {
+    TEST_ASSERT_EQUAL_UINT32(stops[i], runNext(s, 1100 + i * 400));
+    assertEvent(s, tx_event_t::started, stops[i]);
+    assertEvent(s, tx_event_t::finished, stops[i]);
+  }
+}
+static void test_two_recoveries_hold_a_stop_up_together() {
+  RadioScheduler s;
+  const uint32_t stop = submitStop(s, REMOTE_A, 0, 500);
+  s.recovering(true, 0);
+  s.recovering(false, 300);
+  s.recovering(true, 1000);
+  s.recovering(false, 1300);
+  TEST_ASSERT_EQUAL_UINT32(stop, runNext(s, 1300));
+  assertEvent(s, tx_event_t::dropped, stop);
 }
 static void test_only_a_recovery_makes_a_stop_too_late() {
   // Behind other jobs on a working radio, and any job that is no stop.
@@ -465,18 +497,24 @@ static void test_only_a_recovery_makes_a_stop_too_late() {
   assertEvent(s, tx_event_t::started, stop);
   discardEvents(s);
   const uint32_t up = submit(s, REMOTE_A, 0);
-  s.recovering(true);
-  s.recovering(false);
+  s.recovering(true, 0);
+  s.recovering(false, 9000);
   TEST_ASSERT_EQUAL_UINT32(up, runNext(s, 9000));
   assertEvent(s, tx_event_t::started, up);
 }
 static void test_a_stop_waits_across_the_millis_wrap() {
   RadioScheduler s;
   const uint32_t stop = submitStop(s, REMOTE_A, 0xFFFFFF00u, 0x200);
-  s.recovering(true);
-  s.recovering(false);
+  s.recovering(true, 0xFFFFFF00u);
+  s.recovering(false, 0x50);
   TEST_ASSERT_EQUAL_UINT32(stop, runNext(s, 0x50));
   assertEvent(s, tx_event_t::started, stop);
+  discardEvents(s);
+  const uint32_t late = submitStop(s, REMOTE_A, 0xFFFFFF00u, 0x200);
+  s.recovering(true, 0xFFFFFF00u);
+  s.recovering(false, 0x101);
+  TEST_ASSERT_EQUAL_UINT32(late, runNext(s, 0x101));
+  assertEvent(s, tx_event_t::dropped, late);
 }
 static void test_a_job_the_radio_cannot_send_is_dropped_and_the_next_goes_out() {
   RadioScheduler s;
@@ -683,6 +721,8 @@ int main(int argc, char **argv) {
   RUN_TEST(test_a_stop_goes_out_once_the_radio_is_back);
   RUN_TEST(test_a_stop_held_up_too_long_is_dropped_with_what_follows);
   RUN_TEST(test_stops_queued_before_and_during_a_recovery_are_held_up);
+  RUN_TEST(test_stops_in_a_queue_go_out_after_a_short_recovery);
+  RUN_TEST(test_two_recoveries_hold_a_stop_up_together);
   RUN_TEST(test_only_a_recovery_makes_a_stop_too_late);
   RUN_TEST(test_a_stop_waits_across_the_millis_wrap);
   RUN_TEST(test_a_job_the_radio_cannot_send_is_dropped_and_the_next_goes_out);

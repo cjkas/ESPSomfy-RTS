@@ -882,6 +882,11 @@ void ShadeBehaviour::onTxEvent(const somfy_tx_event_t &evt) {
     this->p_tiltTarget(this->s.currentTiltPos);
     this->emitState();
   }
+  if(act.forgetMy && this->settingMyPos) {
+    // The move itself goes on: the motor may have heard its first frames.
+    ESP_LOGW(TAG, "[Shade %u] Move to the new favorite cut short, not storing it", this->shadeId);
+    this->settingMyPos = false;
+  }
   if(act.commitMy) this->commitMyPosition();
   if(act.restoreMy) {
     ESP_LOGW(TAG, "[Shade %u] Favorite not sent in full, keeping the previous one", this->shadeId);
@@ -896,7 +901,11 @@ void ShadeBehaviour::onTxEvent(const somfy_tx_event_t &evt) {
   }
 }
 void ShadeBehaviour::tiltAfterStop(uint32_t now) {
-  if(this->moveToTiltTarget(this->s.tiltTarget, now)) return;
+  const uint32_t sentBefore = this->sentCount;
+  if(this->moveToTiltTarget(this->s.tiltTarget, now)) {
+    if(this->settingMyPos && this->sentCount != sentBefore) this->tx.toMyTicket = this->sentTicket;
+    return;
+  }
   // The radio takes a stop when it refuses anything else.  The tilt then stays
   // where it is: simulating it would end in a stop to a still motor.
   this->p_tiltTarget(this->s.currentTiltPos);
@@ -977,6 +986,7 @@ void ShadeBehaviour::setMovement(int8_t dir, uint32_t now) {
 }
 bool ShadeBehaviour::setMyPosition(int8_t pos, int8_t tilt, uint32_t now) {
   if(!this->isIdle()) return true; // Don't do this if it is moving.
+  const uint32_t sentBefore = this->sentCount;
   bool sent = true;
   if(this->settings.tiltType == tilt_types::tiltonly) {
     this->p_myPos(-1.0f);    
@@ -1050,6 +1060,7 @@ bool ShadeBehaviour::setMyPosition(int8_t pos, int8_t tilt, uint32_t now) {
     }
     else sent = this->storeMyPosition(this->s.currentPos, -1.0f, now);
   }
+  if(this->settingMyPos && this->sentCount != sentBefore) this->tx.toMyTicket = this->sentTicket;
   return sent;
 }
 bool ShadeBehaviour::storeMyPosition(float pos, float tiltPos, uint32_t now) {
@@ -1199,7 +1210,8 @@ bool ShadeBehaviour::runTiltCommand(somfy_commands cmd, uint32_t now) {
   else if(cmd == somfy_commands::Down) target = 100.0f;
   else if(cmd == somfy_commands::My) target = this->s.currentTiltPos;
   else return true;
-  if(!this->transmit(cmd, this->tiltRepeats(), 0, 0, false, now).sent) return false;
+  const uint16_t wait = cmd == somfy_commands::My ? this->stopWait(this->heading()) : 0;
+  if(!this->transmit(cmd, this->tiltRepeats(), 0, 0, false, now, wait).sent) return false;
   this->p_tiltTarget(target);
   return true;
 }

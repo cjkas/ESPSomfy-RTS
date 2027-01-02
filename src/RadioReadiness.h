@@ -55,7 +55,8 @@ bool radioFaultRecoverable(radio_fault_t fault);
 // only doesn't receive does: many boards just send.
 bool radioSends(bool integratedRadio, radio_fault_t fault);
 
-// Times the setup is tried at boot and after a save of the settings.
+// Times the setup is tried at boot, after a save of the settings, and when a
+// radio that could send is set up again (radioRecover()).
 #define RADIO_SETUP_TRIES 3
 #define RADIO_SETUP_PAUSE_MS 50
 // How often a radio with a fault is set up again, and how soon after the last

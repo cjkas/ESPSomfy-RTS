@@ -164,6 +164,10 @@ ShadeTxActions ShadeTxState::onEvent(const somfy_tx_event_t &evt, bool moving) {
       act.myOldTiltPos = this->myOldTiltPos;
     }
   }
+  if(this->toMyTicket == evt.ticket && evt.type != tx_event_t::started) {
+    this->toMyTicket = 0;
+    act.forgetMy = evt.type != tx_event_t::finished;
+  }
   if(this->lastMove == evt.ticket) {
     this->lastMove = 0;
     if(this->stopLost && evt.type != tx_event_t::started) {

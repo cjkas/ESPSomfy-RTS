@@ -98,13 +98,16 @@ struct ShadeTxActions {
   bool restoreMy = false;
   float myOldPos = -1.0f;
   float myOldTiltPos = -1.0f;
+  // The move to the position to store as favorite was cut short, so the motor
+  // may not be there when the shade is: don't store it.
+  bool forgetMy = false;
   // The stop never went on air, so the motor runs on to its end limit from
   // where and when it should have stopped.
   bool runToLimit = false;
   int8_t limitDir = 0;
   bool limitTilt = false;
   uint32_t limitSince = 0;
-  bool any() const { return startMovement || cancelMovement || commitMy || restoreMy || runToLimit; }
+  bool any() const { return startMovement || cancelMovement || commitMy || restoreMy || forgetMy || runToLimit; }
 };
 // The radio jobs a shade waits on to find out what its motor really did.  One
 // stop is followed at a time, the last.
@@ -131,6 +134,8 @@ struct ShadeTxState {
   uint32_t myTicket = 0;
   float myOldPos = -1.0f;
   float myOldTiltPos = -1.0f;
+  // The move to the position that is to become the favorite, until it ended.
+  uint32_t toMyTicket = 0;
   // A job that may set the shade moving was queued.  moving as for TxHold::mark().
   void moveQueued(uint32_t ticket, bool moving, uint32_t now);
   void stopSent(uint32_t ticket, uint32_t now, int8_t dir, bool tilt);

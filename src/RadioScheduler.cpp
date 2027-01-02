@@ -32,7 +32,7 @@ uint32_t RadioScheduler::submit(somfy_tx_job_t &job, bool priority, uint16_t del
   job.front = priority && !job.repeater && !this->waitingFor(job.frame.remoteAddress);
   job.queuedAt = now;
   job.delayMs = delayMs;
-  job.heldUp = this->inRecovery;
+  job.heldMs = 0;
   // Front jobs go out in the order they came, ahead of the back.
   uint8_t at = this->count;
   if(job.front) {
@@ -87,17 +87,22 @@ bool RadioScheduler::next(uint32_t now, somfy_tx_job_t &job, uint32_t &waitMs) {
   this->takenJob = job;
   return true;
 }
-void RadioScheduler::recovering(bool on) {
-  this->inRecovery = on;
-  if(!on) return;
-  for(uint8_t i = 0; i < this->count; i++) this->jobs[i].heldUp = true;
-  this->takenJob.heldUp = true;
+void RadioScheduler::recovering(bool on, uint32_t now) {
+  if(on) {
+    this->recoverySince = now;
+    return;
+  }
+  // A job queued meanwhile waited for less of it.
+  const uint32_t took = now - this->recoverySince;
+  auto hold = [now, took](somfy_tx_job_t &job) {
+    const uint32_t age = now - job.queuedAt;
+    job.heldMs += age < took ? age : took;
+  };
+  for(uint8_t i = 0; i < this->count; i++) hold(this->jobs[i]);
+  hold(this->takenJob);
 }
-bool RadioScheduler::tooLate(const somfy_tx_job_t &job, uint32_t now) const {
-  return job.heldUp && job.stopWaitMs != 0 && now - job.queuedAt > job.stopWaitMs;
-}
-bool RadioScheduler::mayStart(uint32_t ticket, uint32_t now) const {
-  return this->keepSending(ticket) && !this->tooLate(this->takenJob, now);
+bool RadioScheduler::mayStart(uint32_t ticket) const {
+  return this->keepSending(ticket) && !this->tooLate(this->takenJob);
 }
 bool RadioScheduler::start(uint32_t ticket, uint32_t now) {
   if(ticket == 0 || ticket != this->taken) return false;
@@ -107,7 +112,7 @@ bool RadioScheduler::start(uint32_t ticket, uint32_t now) {
     this->taken = 0;
     return false;
   }
-  if(this->tooLate(this->takenJob, now)) {
+  if(this->tooLate(this->takenJob)) {
     this->drop(ticket, now);
     return false;
   }

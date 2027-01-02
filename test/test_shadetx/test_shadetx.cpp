@@ -223,6 +223,18 @@ static void test_one_event_for_the_held_job_and_the_favorite() {
   TEST_ASSERT_FALSE(tx.hold.held());
   TEST_ASSERT_EQUAL_UINT32(0, tx.myTicket);
 }
+static void test_a_cut_short_move_to_the_favorite_forgets_it() {
+  for(tx_event_t end : {tx_event_t::finished, tx_event_t::aborted}) {
+    ShadeTxState tx = heldBy(7);
+    tx.toMyTicket = 7;
+    TEST_ASSERT_FALSE(tx.onEvent(evt(tx_event_t::started, 7, 100), MOVING).forgetMy);
+    const ShadeTxActions act = tx.onEvent(evt(end, 7, 400), MOVING);
+    TEST_ASSERT_EQUAL(end == tx_event_t::aborted, act.forgetMy);
+    // The move goes on.
+    TEST_ASSERT_FALSE(act.cancelMovement);
+    TEST_ASSERT_EQUAL_UINT32(0, tx.toMyTicket);
+  }
+}
 static void test_ticket_zero_is_ignored() {
   ShadeTxState tx;
   tx.setMySent(0, 40.0f, 10.0f);
@@ -308,6 +320,7 @@ int main(int argc, char **argv) {
   RUN_TEST(test_travel_left_before_the_motor_stops_by_itself);
   RUN_TEST(test_a_stop_waits_for_half_of_the_travel_left_at_most);
   RUN_TEST(test_one_event_for_the_held_job_and_the_favorite);
+  RUN_TEST(test_a_cut_short_move_to_the_favorite_forgets_it);
   RUN_TEST(test_ticket_zero_is_ignored);
   RUN_TEST(test_other_jobs_are_ignored);
   RUN_TEST(test_limitTarget);

@@ -436,6 +436,72 @@ static void test_only_stops_may_wait_for_the_radio() {
   TEST_ASSERT_EQUAL(3, m.link.sent.size());
   TEST_ASSERT_EQUAL_UINT16(0, m.lastSent().stopWaitMs);
 }
+static void test_a_tilt_stop_may_wait_for_the_radio() {
+  Rig r;
+  r.settings.shadeType = shade_types::blind;
+  r.settings.tiltType = tilt_types::tiltonly;
+  r.settings.tiltTime = 2000;
+  r.b.restore(100, 0, -1, -1);
+  r.b.sendTiltCommand(somfy_commands::Down, r.now);
+  TEST_ASSERT_EQUAL_UINT16(0, r.lastSent().stopWaitMs);
+  r.onAir();
+  r.run(1000);
+  // A second of tilt left.
+  r.b.sendTiltCommand(somfy_commands::My, r.now);
+  TEST_ASSERT_UINT16_WITHIN(10, 500, r.lastSent().stopWaitMs);
+  r.onAir();
+  r.run(100);
+  // At rest, so this My stops nothing.
+  r.b.sendTiltCommand(somfy_commands::My, r.now);
+  TEST_ASSERT_EQUAL_UINT16(0, r.lastSent().stopWaitMs);
+}
+// Runs setMyPosition() from 0 % and ends the move's job.  How many long presses
+// of My went out.
+static int longMysAfter(Rig &r, int8_t tilt, tx_event_t moveEnd, tx_event_t tiltEnd) {
+  TEST_ASSERT_TRUE(r.b.setMyPosition(40, tilt, r.now));
+  const uint32_t move = r.lastSent().ticket;
+  r.event(tx_event_t::started, move);
+  r.run(300);
+  r.event(moveEnd, move);
+  size_t done = 1;
+  for(int i = 0; i < 100; i++) {
+    r.run(100);
+    for(; done < r.link.sent.size(); done++) {
+      const Sent job = r.link.sent[done];
+      r.event(tx_event_t::started, job.ticket);
+      r.event(job.cmd == somfy_commands::My ? tx_event_t::finished : tiltEnd, job.ticket);
+    }
+  }
+  int longMys = 0;
+  for(const Sent &job : r.link.sent)
+    if(job.cmd == somfy_commands::My && job.repeat >= 35) longMys++;
+  return longMys;
+}
+static void test_a_move_cut_short_sets_no_favorite() {
+  Rig ok;
+  ok.b.restore(0, 0, 70, -1);
+  TEST_ASSERT_EQUAL(1, longMysAfter(ok, -1, tx_event_t::finished, tx_event_t::finished));
+  ASSERT_POS(40, ok.st().myPos);
+  Rig cut;
+  cut.b.restore(0, 0, 70, -1);
+  TEST_ASSERT_EQUAL(0, longMysAfter(cut, -1, tx_event_t::aborted, tx_event_t::finished));
+  ASSERT_POS(70, cut.st().myPos);
+  // It still moves and stops there: the motor may have heard the move.
+  ASSERT_POS(40, cut.st().currentPos);
+  TEST_ASSERT_EQUAL(2, cut.link.sent.size());
+  ASSERT_CMD(somfy_commands::My, cut.lastSent().cmd);
+}
+static void test_a_tilt_cut_short_sets_no_favorite() {
+  for(tx_event_t end : {tx_event_t::finished, tx_event_t::aborted}) {
+    Rig r;
+    r.settings.shadeType = shade_types::blind;
+    r.settings.tiltType = tilt_types::tiltmotor;
+    r.settings.tiltTime = 2000;
+    r.b.restore(0, 0, 70, 0);
+    TEST_ASSERT_EQUAL(end == tx_event_t::finished ? 1 : 0, longMysAfter(r, 50, tx_event_t::finished, end));
+    ASSERT_POS(end == tx_event_t::finished ? 40 : 70, r.st().myPos);
+  }
+}
 static void test_refused_stop_runs_on_to_the_limit() {
   Rig r;
   r.b.moveToTarget(40, -1, r.now);
@@ -1019,6 +1085,9 @@ int main(int argc, char **argv) {
   RUN_TEST(test_a_dropped_stop_with_the_favorite_after_it);
   RUN_TEST(test_a_refused_tilt_after_a_stop_is_not_simulated);
   RUN_TEST(test_only_stops_may_wait_for_the_radio);
+  RUN_TEST(test_a_tilt_stop_may_wait_for_the_radio);
+  RUN_TEST(test_a_move_cut_short_sets_no_favorite);
+  RUN_TEST(test_a_tilt_cut_short_sets_no_favorite);
   RUN_TEST(test_refused_stop_runs_on_to_the_limit);
   RUN_TEST(test_a_step_after_move_to_target_sends_no_stop);
   RUN_TEST(test_a_group_step_after_move_to_target_sends_no_stop);
