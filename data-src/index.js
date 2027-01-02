@@ -462,6 +462,9 @@ function showHealth(status) {
     let radio = document.getElementById('spanRadioHealth');
     radio.textContent = health.radio;
     radio.classList.toggle('not-healthy', !health.healthy);
+    let severity = document.getElementById('spanIssueSeverity');
+    severity.textContent = { error: 'Error', warning: 'Warning' }[health.severity] || '';
+    severity.className = health.severity ? `issue-${health.severity}` : '';
     // As text: it can hold a shade's name.
     document.getElementById('spanLastIssue').textContent = health.ago ? `${health.issue} (${health.ago})` : health.issue;
 }

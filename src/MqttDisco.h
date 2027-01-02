@@ -29,10 +29,13 @@ void shadeDiscoTopic(const char *discoTopic, uint8_t shadeId, bool isSwitch, cha
 // Fills obj with the shade's config and topic with where it goes.
 void shadeDisco(const shade_disco_t &shade, JsonObject obj, char *topic, size_t len);
 
-// The device's health (DeviceHealth.h): two retained topics, and a sensor for
-// each on the same device as the shades.
+// The device's health (DeviceHealth.h): a sensor for the radio and one for the
+// last issue, on the same device as the shades.  The issue's severity has a
+// topic of its own and is an attribute of the issue's sensor.
 #define HEALTH_RADIO_TOPIC "radioState"
 #define HEALTH_ISSUE_TOPIC "lastIssue"
+#define HEALTH_SEVERITY_TOPIC "lastIssueSeverity"
+#define HEALTH_NO_SEVERITY "none"
 // What lastIssue says when there is none.  Not "None", which Home Assistant
 // takes for an unknown state.
 #define HEALTH_NO_ISSUE "No issues"

@@ -195,6 +195,7 @@
   FIELD(radioHealth, "rh", 's', 0) \
   FIELD(lastIssue, "lu", 's', 0) \
   FIELD(issueAge, "ia", 'i', 0) \
+  FIELD(issueSeverity, "iv", 's', 0) \
   /* the frame and frequency scan feeds */ \
   FIELD(encKey, "ek", 'i', 0) \
   FIELD(rawCmd, "rw", 'i', 0) \

@@ -21,14 +21,14 @@ static void test_there_is_no_issue_at_first() {
   TEST_ASSERT_EQUAL_STRING("", last.text());
   TEST_ASSERT_EQUAL_UINT32(0, last.age(500));
   TEST_ASSERT_EQUAL_UINT32(0, last.version());
-  TEST_ASSERT_FALSE(last.report("", 1));
-  TEST_ASSERT_FALSE(last.report(nullptr, 1));
+  TEST_ASSERT_FALSE(last.report(issue_severity_t::error, "", 1));
+  TEST_ASSERT_FALSE(last.report(issue_severity_t::error, nullptr, 1));
   TEST_ASSERT_EQUAL_UINT32(0, last.version());
 }
 static void test_a_new_issue_replaces_the_last() {
   LastIssue last;
-  TEST_ASSERT_TRUE(last.report("one", 10));
-  TEST_ASSERT_TRUE(last.report("two", 20));
+  TEST_ASSERT_TRUE(last.report(issue_severity_t::error, "one", 10));
+  TEST_ASSERT_TRUE(last.report(issue_severity_t::error, "two", 20));
   TEST_ASSERT_EQUAL_STRING("two", last.text());
   TEST_ASSERT_EQUAL_UINT32(5, last.age(25));
   TEST_ASSERT_EQUAL_UINT32(2, last.version());
@@ -36,28 +36,43 @@ static void test_a_new_issue_replaces_the_last() {
 // Clients hear about it once, and see since when it goes on.
 static void test_an_issue_that_keeps_coming_back_counts_once() {
   LastIssue last;
-  last.report("one", 10);
+  last.report(issue_severity_t::error, "one", 10);
   uint32_t now = 10;
   for(int i = 0; i < 5; i++) {
     now += ISSUE_REPEAT_S - 1;
-    TEST_ASSERT_FALSE(last.report("one", now));
+    TEST_ASSERT_FALSE(last.report(issue_severity_t::error, "one", now));
   }
   TEST_ASSERT_EQUAL_UINT32(1, last.version());
   TEST_ASSERT_EQUAL_UINT32(now - 10, last.age(now));
 }
 static void test_the_same_issue_after_a_while_is_new() {
   LastIssue last;
-  last.report("one", 10);
-  TEST_ASSERT_TRUE(last.report("one", 10 + ISSUE_REPEAT_S));
+  last.report(issue_severity_t::error, "one", 10);
+  TEST_ASSERT_TRUE(last.report(issue_severity_t::error, "one", 10 + ISSUE_REPEAT_S));
   TEST_ASSERT_EQUAL_UINT32(0, last.age(10 + ISSUE_REPEAT_S));
+  TEST_ASSERT_EQUAL_UINT32(2, last.version());
+}
+static void test_an_issue_keeps_its_severity() {
+  LastIssue last;
+  TEST_ASSERT_EQUAL_STRING("", issueSeverityText(last.severity()));
+  last.report(issue_severity_t::warning, "one", 10);
+  TEST_ASSERT_EQUAL_STRING("warning", issueSeverityText(last.severity()));
+  TEST_ASSERT_TRUE(last.report(issue_severity_t::error, "two", 20));
+  TEST_ASSERT_EQUAL_STRING("error", issueSeverityText(last.severity()));
+}
+static void test_the_same_text_at_another_severity_is_new() {
+  LastIssue last;
+  last.report(issue_severity_t::warning, "one", 10);
+  TEST_ASSERT_TRUE(last.report(issue_severity_t::error, "one", 11));
+  TEST_ASSERT_EQUAL_STRING("error", issueSeverityText(last.severity()));
   TEST_ASSERT_EQUAL_UINT32(2, last.version());
 }
 static void test_a_text_too_long_is_cut_and_still_repeats() {
   LastIssue last;
   const std::string text(ISSUE_SIZE + 40, 'x');
-  TEST_ASSERT_TRUE(last.report(text.c_str(), 1));
+  TEST_ASSERT_TRUE(last.report(issue_severity_t::error, text.c_str(), 1));
   TEST_ASSERT_EQUAL(ISSUE_SIZE - 1, std::string(last.text()).size());
-  TEST_ASSERT_FALSE(last.report(text.c_str(), 2));
+  TEST_ASSERT_FALSE(last.report(issue_severity_t::error, text.c_str(), 2));
 }
 static void test_a_shade_issue_gives_the_reason_there_is() {
   char buff[ISSUE_SIZE];
@@ -86,6 +101,8 @@ int main(int, char **) {
   RUN_TEST(test_a_new_issue_replaces_the_last);
   RUN_TEST(test_an_issue_that_keeps_coming_back_counts_once);
   RUN_TEST(test_the_same_issue_after_a_while_is_new);
+  RUN_TEST(test_an_issue_keeps_its_severity);
+  RUN_TEST(test_the_same_text_at_another_severity_is_new);
   RUN_TEST(test_a_text_too_long_is_cut_and_still_repeats);
   RUN_TEST(test_a_shade_issue_gives_the_reason_there_is);
   RUN_TEST(test_every_shade_issue_fits);

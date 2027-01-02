@@ -7,9 +7,17 @@ const char *radioHealthText(bool enabled, radio_fault_t fault) {
   return fault == radio_fault_t::none ? "healthy" : "not healthy";
 }
 
-bool LastIssue::report(const char *text, uint32_t nowS) {
+const char *issueSeverityText(issue_severity_t severity) {
+  switch(severity) {
+    case issue_severity_t::error: return "error";
+    case issue_severity_t::warning: return "warning";
+    default: return "";
+  }
+}
+
+bool LastIssue::report(issue_severity_t severity, const char *text, uint32_t nowS) {
   if(!text || !text[0]) return false;
-  const bool same = strncmp(this->issue, text, sizeof(this->issue) - 1) == 0;
+  const bool same = severity == this->level && strncmp(this->issue, text, sizeof(this->issue) - 1) == 0;
   const bool repeated = same && nowS - this->lastReport < ISSUE_REPEAT_S;
   this->lastReport = nowS;
   if(repeated) return false;
@@ -17,6 +25,7 @@ bool LastIssue::report(const char *text, uint32_t nowS) {
     strncpy(this->issue, text, sizeof(this->issue) - 1);
     this->issue[sizeof(this->issue) - 1] = '\0';
   }
+  this->level = severity;
   this->since = nowS;
   this->count++;
   return true;

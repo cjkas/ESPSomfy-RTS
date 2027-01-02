@@ -398,7 +398,7 @@ bool ESPNetwork::connectWired() {
   }
   if(this->connectAttempts > 0) {
     ESP_LOGW(TAG, "Ethernet Connection Lost... %d Reconnecting %s", this->connectAttempts, this->mac.c_str());
-    reportIssue("The Ethernet connection was lost");
+    reportIssue(issue_severity_t::warning, "The Ethernet connection was lost");
   }
   else
     ESP_LOGI(TAG, "Connecting to Wired Ethernet");
@@ -425,7 +425,7 @@ bool ESPNetwork::connectWired() {
       begun = ETH.begin(phyType, settings.Ethernet.phyAddress, settings.Ethernet.MDCPin, settings.Ethernet.MDIOPin, settings.Ethernet.PWRPin, clkMode);
     if(!begun) {
       ESP_LOGE(TAG, "Ethernet Begin failed");
-      reportIssue("The Ethernet didn't start: check its settings");
+      reportIssue(issue_severity_t::error, "The Ethernet didn't start: check its settings");
       this->ethStarted = false;
       // Not tried again this boot, see preferredConn().  Not connecting
       // either, or connectWiFi() below would return before WiFi.begin.
@@ -522,7 +522,7 @@ bool ESPNetwork::connectWiFi(const uint8_t *bssid, const int32_t channel) {
     this->connType = conn_types_t::unset;
     if(this->connectAttempts > 0) {
       ESP_LOGW(TAG, "Connection Lost... %s CH:%d (%ddbm)", this->mac.c_str(), this->channel, this->strength);
-      reportIssue("The WiFi connection was lost");
+      reportIssue(issue_severity_t::warning, "The WiFi connection was lost");
     }
     else ESP_LOGI(TAG, "Connecting to AP");
     delay(100);

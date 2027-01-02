@@ -21,19 +21,26 @@ const char *radioHealthText(bool enabled, radio_fault_t fault);
 // within this many seconds, such as a connection that fails at every try.
 #define ISSUE_REPEAT_S 600
 
+// Like the log's levels, and the same as the log line of the same trouble.
+enum class issue_severity_t : uint8_t { none, warning, error };
+// "error", "warning", or "" when there is no issue.
+const char *issueSeverityText(issue_severity_t severity);
+
 // The last issue and when it happened.  Times are seconds since boot.
 class LastIssue {
   public:
     // False when it is the issue already shown.
-    bool report(const char *text, uint32_t nowS);
+    bool report(issue_severity_t severity, const char *text, uint32_t nowS);
     // "" when there was none since boot.
     const char *text() const { return this->issue; }
+    issue_severity_t severity() const { return this->level; }
     // Seconds since it happened, 0 when there was none.
     uint32_t age(uint32_t nowS) const { return this->issue[0] ? nowS - this->since : 0; }
     // Changes with every issue that is new.
     uint32_t version() const { return this->count; }
   private:
     char issue[ISSUE_SIZE] = "";
+    issue_severity_t level = issue_severity_t::none;
     uint32_t since = 0;
     uint32_t lastReport = 0;
     uint32_t count = 0;

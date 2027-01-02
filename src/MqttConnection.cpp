@@ -100,7 +100,7 @@ bool MqttConnection::connect() {
       }
       else {
         ESP_LOGE(TAG, "MQTT Connection failed for: %d", mqttClient.state());
-        if(!this->failed) reportIssue("No connection to the MQTT broker (error %d): check its settings", mqttClient.state());
+        if(!this->failed) reportIssue(issue_severity_t::error, "No connection to the MQTT broker (error %d): check its settings", mqttClient.state());
         this->failed = true;
         this->lastConnect = millis();
         return false;

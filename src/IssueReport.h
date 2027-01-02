@@ -9,8 +9,9 @@
 
 // What the user can act on, or why a shade didn't do what was asked.  It
 // replaces the last issue, so leave out what is only worth a log line.  Safe
-// from any task, not from an ISR.
-void reportIssue(const char *format, ...) __attribute__((format(printf, 1, 2)));
+// from any task, not from an ISR.  The severity is the level it is logged at.
+void reportIssue(issue_severity_t severity, const char *format, ...) __attribute__((format(printf, 2, 3)));
+// A warning: the device goes on, only this command was lost.
 void reportShadeIssue(const char *name, const char *what, const char *why);
 // What became of a shade's or group's command on the radio, when it wasn't
 // sent in full.  loop() only.
@@ -25,6 +26,7 @@ void noteOfflineRestart();
 struct device_health_t {
   const char *radio;      // radioHealthText()
   char issue[ISSUE_SIZE]; // "" for none
+  const char *severity;   // issueSeverityText()
   uint32_t issueAge;      // seconds
 };
 void readHealth(device_health_t &out);

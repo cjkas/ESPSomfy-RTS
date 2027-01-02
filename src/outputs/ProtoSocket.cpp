@@ -128,6 +128,7 @@ static void writeEthernet(ProtoWriter &w) {
 static void writeHealth(ProtoWriter &w, const device_health_t &health) {
   w.add(proto_field_t::radioHealth, health.radio);
   w.add(proto_field_t::lastIssue, (const char *)health.issue);
+  w.add(proto_field_t::issueSeverity, health.severity);
   w.add(proto_field_t::issueAge, health.issueAge);
 }
 class LiveSource : public SyncSource {

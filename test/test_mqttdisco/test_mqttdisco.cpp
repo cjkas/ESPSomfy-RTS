@@ -235,6 +235,8 @@ static void test_the_last_issue_is_plain_text() {
   healthDisco(shade(), health_sensor_t::issue, d.doc.to<JsonObject>(), d.topic, sizeof(d.topic));
   TEST_ASSERT_FALSE(d.doc["device_class"].is<const char *>());
   TEST_ASSERT_FALSE(d.doc["options"].is<JsonArray>());
+  TEST_ASSERT_EQUAL_STRING("somfy/lastIssueSeverity", d.doc["json_attributes_topic"]);
+  TEST_ASSERT_EQUAL_STRING("{{ {'severity': value} | tojson }}", d.doc["json_attributes_template"]);
 }
 static void test_health_topics_without_a_root_topic() {
   shade_disco_t device = shade();

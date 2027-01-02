@@ -117,5 +117,9 @@ void healthDisco(const device_disco_t &device, health_sensor_t sensor, JsonObjec
     options.add("Disabled");
     obj["value_template"] = "{{ value | capitalize }}";
   }
+  else {
+    obj["json_attributes_topic"] = deviceTopic(device, HEALTH_SEVERITY_TOPIC, topic, len);
+    obj["json_attributes_template"] = "{{ {'severity': value} | tojson }}";
+  }
   snprintf(topic, len, "%s/sensor/%s/%s/config", device.discoTopic, device.serverId, name);
 }

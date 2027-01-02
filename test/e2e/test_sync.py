@@ -165,3 +165,5 @@ def test_the_status_has_the_health(connect, schema):
     assert status["radioHealth"] in ("healthy", "not healthy", "disabled")
     # Left out when there was no issue since the device started.
     assert "lastIssue" in status or "issueAge" not in status
+    assert ("lastIssue" in status) == ("issueSeverity" in status)
+    assert status.get("issueSeverity", "error") in ("error", "warning")

@@ -135,7 +135,7 @@ void setup() {
       ESP_LOGI(TAG, "File system mounted successfully");
   } else {
       ESP_LOGE(TAG, "LittleFS mount failed!");
-      reportIssue("The file system didn't mount: the shades and settings files can't be read");
+      reportIssue(issue_severity_t::error, "The file system didn't mount: the shades and settings files can't be read");
   }
   settings.begin();
   if(WiFi.status() == WL_CONNECTED) WiFi.disconnect(true);

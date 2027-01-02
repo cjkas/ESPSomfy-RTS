@@ -81,10 +81,10 @@ Events go out to every client from the moment it connects, so they can arrive du
 | `memory`, `wifi`, `ethernet` | every 30 s, WiFi only when the signal moved | |
 | `settingsChanged` | another client saved settings | `section` |
 | `radioState` | the radio stopped working, works again, or was turned on or off | `enabled`, `radioInit`, `radioError` |
-| `health` | the radio's health changed, or there is a new issue | `radioHealth`: `healthy`, `not healthy` or `disabled`; `lastIssue`, `issueAge` |
+| `health` | the radio's health changed, or there is a new issue | `radioHealth`: `healthy`, `not healthy` or `disabled`; `lastIssue`, `issueSeverity`, `issueAge` |
 | `wifiNetworks` | a WiFi scan this client asked for is done; to that client only | `networks`, each with `ssid`, `channel`, `strength`, `macAddress` |
 
-`lastIssue` is the latest thing that went wrong in any part of the device, as a text for people: a radio fault, a command or a stop that wasn't sent, a lost network connection, a restart after a crash or a power dip. It is left out when there was none since the device started. It stays when the trouble is over, and the same issue coming back within 10 minutes is not a new one. `issueAge` is how many seconds ago it was when the frame was sent. A radio that only doesn't receive is `not healthy` too. Firmware from before these fields leaves out `radioHealth`.
+`lastIssue` is the latest thing that went wrong in any part of the device, as a text for people: a radio fault, a command or a stop that wasn't sent, a lost network connection, a restart after a crash or a power dip. It is left out when there was none since the device started. It stays when the trouble is over, and the same issue coming back within 10 minutes is not a new one. `issueSeverity` is `error` or `warning`, the level the device logs it at, and is left out with `lastIssue`. `issueAge` is how many seconds ago it was when the frame was sent. A radio that only doesn't receive is `not healthy` too. Firmware from before these fields leaves out `radioHealth`.
 
 ## Commands
 

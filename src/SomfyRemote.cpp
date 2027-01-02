@@ -141,7 +141,7 @@ void SomfyRemote::commitRollingCode(uint16_t code) {
   Preferences pref;
   if(!pref.begin("ShadeCodes")) {
     ESP_LOGE(TAG, "commitRollingCode() pref.begin(ShadeCodes) FAILED");
-    reportIssue("A rolling code couldn't be saved: a motor may ignore commands after a restart");
+    reportIssue(issue_severity_t::error, "A rolling code couldn't be saved: a motor may ignore commands after a restart");
   }
   pref.putUShort(this->m_remotePrefId, code);
   pref.end();

@@ -27,7 +27,8 @@
     padding-left: 37px;
 }
 .device-health .health-label { color: #00bcd4; }
-.device-health .not-healthy { color: #c62828; font-weight: bold; }
+.device-health .not-healthy, .device-health .issue-error { color: #c62828; font-weight: bold; }
+.device-health .issue-warning { color: #ef6c00; font-weight: bold; }
 .firmware-message {
     text-align:center;
     font-weight:bold;

@@ -26,24 +26,24 @@ static RTC_NOINIT_ATTR uint32_t offlineRestart;
 // Not millis(), which starts over after 49 days.
 static uint32_t uptimeS() { return static_cast<uint32_t>(esp_timer_get_time() / 1000000); }
 
-static void report(const char *text) {
+static void report(issue_severity_t severity, const char *text) {
   const uint32_t now = uptimeS();
   portENTER_CRITICAL(&issueLock);
-  lastIssue.report(text, now);
+  lastIssue.report(severity, text, now);
   portEXIT_CRITICAL(&issueLock);
 }
-void reportIssue(const char *format, ...) {
+void reportIssue(issue_severity_t severity, const char *format, ...) {
   char text[ISSUE_SIZE];
   va_list args;
   va_start(args, format);
   vsnprintf(text, sizeof(text), format, args);
   va_end(args);
-  report(text);
+  report(severity, text);
 }
 void reportShadeIssue(const char *name, const char *what, const char *why) {
   char text[ISSUE_SIZE];
   shadeIssueText(text, sizeof(text), name, what, why);
-  report(text);
+  report(issue_severity_t::warning, text);
 }
 void reportTxIssue(const char *name, const somfy_tx_event_t &evt) {
   if(evt.type == tx_event_t::dropped) reportShadeIssue(name, ISSUE_NOT_SENT, somfy.transceiver.refusalText());
@@ -57,18 +57,18 @@ void reportRestartCause() {
   offlineRestart = 0;
   switch(esp_reset_reason()) {
     case ESP_RST_SW:
-      if(offline) reportIssue("Restarted after being offline for too long: check the network");
+      if(offline) reportIssue(issue_severity_t::error, "Restarted after being offline for too long: check the network");
       break;
     case ESP_RST_PANIC:
-      reportIssue("Restarted after the firmware crashed");
+      reportIssue(issue_severity_t::error, "Restarted after the firmware crashed");
       break;
     case ESP_RST_INT_WDT:
     case ESP_RST_TASK_WDT:
     case ESP_RST_WDT:
-      reportIssue("Restarted because the firmware hung");
+      reportIssue(issue_severity_t::error, "Restarted because the firmware hung");
       break;
     case ESP_RST_BROWNOUT:
-      reportIssue("Restarted after its supply voltage dropped: check the power supply");
+      reportIssue(issue_severity_t::error, "Restarted after its supply voltage dropped: check the power supply");
       break;
     default:
       break;
@@ -81,13 +81,16 @@ void readHealth(device_health_t &out) {
   const uint32_t now = uptimeS();
   portENTER_CRITICAL(&issueLock);
   memcpy(out.issue, lastIssue.text(), sizeof(out.issue));
+  out.severity = issueSeverityText(lastIssue.severity());
   out.issueAge = lastIssue.age(now);
   portEXIT_CRITICAL(&issueLock);
 }
 
 static void publishState(const device_health_t &health) {
   mqtt.publish(HEALTH_RADIO_TOPIC, health.radio, true);
-  // An empty payload would delete the retained topic.
+  // An empty payload would delete the retained topic.  The severity goes first,
+  // so that it is there for whoever acts on the issue.
+  mqtt.publish(HEALTH_SEVERITY_TOPIC, health.severity[0] ? health.severity : HEALTH_NO_SEVERITY, true);
   mqtt.publish(HEALTH_ISSUE_TOPIC, health.issue[0] ? health.issue : HEALTH_NO_ISSUE, true);
 }
 void publishHealth() {
@@ -111,7 +114,7 @@ void publishHealth() {
   }
 }
 void emitHealth() {
-  if(const uint32_t size = allocFailed.exchange(0)) reportIssue("Out of memory: %lu bytes were not available", (unsigned long)size);
+  if(const uint32_t size = allocFailed.exchange(0)) reportIssue(issue_severity_t::error, "Out of memory: %lu bytes were not available", (unsigned long)size);
   static const char *sentRadio = nullptr;
   static uint32_t sentVersion = 0;
   portENTER_CRITICAL(&issueLock);

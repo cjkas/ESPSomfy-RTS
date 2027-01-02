@@ -605,7 +605,7 @@ bool ShadeConfigFile::loadFile(SomfyShadeController *s, const char *filename) {
   }
   if(!this->validate()) {
     ESP_LOGE(TAG, "Shade config file invalid!");
-    reportIssue("The saved shades can't be read: restore a backup");
+    reportIssue(issue_severity_t::error, "The saved shades can't be read: restore a backup");
     if(opened) this->end();
     return false;
   }

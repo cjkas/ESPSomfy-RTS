@@ -649,7 +649,7 @@ void transceiver_config_t::load() {
     radio_pin_problem_t problem;
     if(this->setUsablePins(choices, std::size(choices), problem) > 0) {
       ESP_LOGW(TAG, "Radio %s was on GPIO%u, which this chip can't use: the radio takes this chip's default pins", problem.name, problem.pin);
-      reportIssue("The radio was on GPIO%u (%s), which this chip can't use: it now has the default pins", problem.pin, problem.name);
+      reportIssue(issue_severity_t::warning, "The radio was on GPIO%u (%s), which this chip can't use: it now has the default pins", problem.pin, problem.name);
       putPins(pref, this->pins());
     }
     this->frequency = pref.getFloat("frequency", this->frequency);  // float
@@ -751,7 +751,7 @@ void Transceiver::setFault(radio_fault_t fault) {
   if(fault != radio_fault_t::none) {
     const char *text = radioFaultText(fault, BoardProfile::integratedRadio);
     ESP_LOGE(TAG, "%s", text);
-    reportIssue("%s", text);
+    reportIssue(issue_severity_t::error, "%s", text);
   }
   else if(this->config.enabled) ESP_LOGW(TAG, "The radio works again");
 }
@@ -835,7 +835,7 @@ void transceiver_config_t::apply() {
     }
     if(step.hangs > 0) {
       ESP_LOGW(TAG, "The radio setup hung on the last boot, trying again (%u of %u)", step.hangs, RADIO_INIT_TRIES - 1);
-      reportIssue("The radio setup hung on the last boot: check the radio's wiring");
+      reportIssue(issue_severity_t::warning, "The radio setup hung on the last boot: check the radio's wiring");
     }
     ESP_LOGD(TAG, "Applying radio settings - Setting Data Pins RX:%u TX:%u", this->RXPin, this->TXPin);
     // The pins the CC1101 drives: at power-up GDO0 puts out a clock, GDO2
@@ -879,7 +879,7 @@ radio_fault_t Transceiver::recover() {
   this->setFault(fault);
   // No fault was ever published, so this is all there is to see of it.
   if(before == radio_fault_t::none && fault == radio_fault_t::none)
-    reportIssue("The radio stopped working and was set up again");
+    reportIssue(issue_severity_t::warning, "The radio stopped working and was set up again");
   TxQueueLock qlock;
   this->sched.recovering(false, millis());
   return fault;
@@ -1190,7 +1190,7 @@ void Transceiver::startTxTask() {
 #endif
   if(!txTaskHandle) {
     ESP_LOGE(TAG, "Unable to start radio TX task");
-    reportIssue("The radio task didn't start: no commands can be sent");
+    reportIssue(issue_severity_t::error, "The radio task didn't start: no commands can be sent");
   }
 }
 somfy_frame_t& Transceiver::lastFrame() { return this->frame; }
