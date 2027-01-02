@@ -59,7 +59,7 @@ void ShadeBehaviour::clearTilt() {
   this->s.currentTiltPos = 0;
 }
 somfy_commands ShadeBehaviour::transformCommand(somfy_commands cmd) const { return this->remote.flipCommands ? flipCommand(cmd) : cmd; }
-send_result_t ShadeBehaviour::transmit(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint16_t delayMs, bool priority, uint32_t now, uint16_t stopWaitMs) {
+send_result_t ShadeBehaviour::trySend(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint16_t delayMs, bool priority, uint32_t now, uint16_t stopWaitMs) {
   const send_result_t result = this->link.send(cmd, repeat, stepSize, delayMs, priority, stopWaitMs);
   if(!result.sent) return result;
   this->sentCount++;
@@ -70,6 +70,11 @@ send_result_t ShadeBehaviour::transmit(somfy_commands cmd, uint8_t repeat, uint8
   // An idle shade this sets moving waits for the frame to go on air.  Stops
   // are sent ahead of everything else so they don't need to.
   if(result.ticket != 0 && !priority && startsMovement(this->lastFrame.cmd)) this->onTxQueued(result.ticket, now);
+  return result;
+}
+send_result_t ShadeBehaviour::transmit(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint16_t delayMs, bool priority, uint32_t now, uint16_t stopWaitMs) {
+  const send_result_t result = this->trySend(cmd, repeat, stepSize, delayMs, priority, now, stopWaitMs);
+  if(!result) this->events.onIssue(ISSUE_NOT_SENT, result);
   return result;
 }
 bool ShadeBehaviour::isAtTarget() const { 
@@ -866,10 +871,13 @@ void ShadeBehaviour::onTxQueued(uint32_t ticket, uint32_t now) {
   // for which of several queued commands is held.
   this->tx.moveQueued(ticket, this->s.direction != 0 || this->s.tiltDirection != 0, now);
 }
-void ShadeBehaviour::onTxEvent(const somfy_tx_event_t &evt) {
+bool ShadeBehaviour::onTxEvent(const somfy_tx_event_t &evt) {
   // Not from the direction, which still has the movement a stop has just ended:
   // the radio can drop the stop before the next tick().
   const ShadeTxActions act = this->tx.onEvent(evt, !this->isAtTarget());
+  // One issue for the event.  A lost stop says more than a lost favorite: the
+  // shade isn't where it should be.
+  const char *issue = nullptr;
   if(act.startMovement) {
     // The motor starts now so the simulated movement does too.
     this->moveStart = this->tiltStart = act.startAt;
@@ -885,23 +893,25 @@ void ShadeBehaviour::onTxEvent(const somfy_tx_event_t &evt) {
   if(act.forgetMy && this->settingMyPos) {
     // The move itself goes on: the motor may have heard its first frames.
     ESP_LOGW(TAG, "[Shade %u] Move to the new favorite cut short, not storing it", this->shadeId);
-    this->events.onIssue(ISSUE_FAVORITE, {});
+    issue = ISSUE_FAVORITE;
     this->settingMyPos = false;
   }
   if(act.commitMy) this->commitMyPosition();
   if(act.restoreMy) {
     ESP_LOGW(TAG, "[Shade %u] Favorite not sent in full, keeping the previous one", this->shadeId);
-    this->events.onIssue(ISSUE_FAVORITE, {});
+    issue = ISSUE_FAVORITE;
     this->p_myPos(act.myOldPos);
     this->p_myTiltPos(act.myOldTiltPos);
     this->emitState();
   }
   if(act.runToLimit) {
     ESP_LOGW(TAG, "[Shade %u] Stop dropped by the radio, running on to the limit", this->shadeId);
-    this->events.onIssue(ISSUE_STOP, {});
+    issue = ISSUE_STOP;
     this->runToLimit(act.limitDir, act.limitTilt, act.limitSince);
     this->emitState();
   }
+  if(issue) this->events.onIssue(issue, {});
+  return issue != nullptr;
 }
 void ShadeBehaviour::tiltAfterStop(uint32_t now) {
   const uint32_t sentBefore = this->sentCount;
@@ -916,7 +926,7 @@ void ShadeBehaviour::tiltAfterStop(uint32_t now) {
 }
 bool ShadeBehaviour::sendStop(int8_t dir, bool tilt, uint32_t now) {
   // Stops jump the radio queue so the motor stops as close to the target as it can.
-  const send_result_t sent = this->transmit(somfy_commands::My, this->remote.repeats, 0, 0, true, now, this->stopWait({dir, tilt}));
+  const send_result_t sent = this->trySend(somfy_commands::My, this->remote.repeats, 0, 0, true, now, this->stopWait({dir, tilt}));
   if(sent) {
     this->tx.stopSent(sent.ticket, now, dir, tilt);
     return true;
@@ -929,7 +939,7 @@ bool ShadeBehaviour::sendStop(int8_t dir, bool tilt, uint32_t now) {
 bool ShadeBehaviour::sendSetMy(uint16_t delayMs, float oldPos, float oldTiltPos, uint32_t now) {
   // The new favorite is already in myPos/myTiltPos.  It is committed once the
   // whole long press is on air, see processTxEvent.
-  const send_result_t sent = this->transmit(somfy_commands::My, SETMY_REPEATS, 0, delayMs, false, now);
+  const send_result_t sent = this->trySend(somfy_commands::My, SETMY_REPEATS, 0, delayMs, false, now);
   if(sent) {
     this->tx.setMySent(sent.ticket, oldPos, oldTiltPos);
     // Without the radio (GPIO remotes) there is nothing to wait for.

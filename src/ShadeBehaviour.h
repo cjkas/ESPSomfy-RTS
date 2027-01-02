@@ -44,8 +44,9 @@ class ShadeEvents {
     // A sensor, sun flag or flag frame arrived, so the groups work their
     // flags out again.
     virtual void onSensorFlags() = 0;
-    // The motor didn't do what it should, for people.  cause is what sending
-    // came to when it was refused, and has no reason when the radio dropped it.
+    // The motor didn't do what it should, for people.  Once for each failure.
+    // cause is what sending came to when it was refused, and has no reason when
+    // the radio dropped it.
     virtual void onIssue(const char *what, const send_result_t &cause) = 0;
 };
 
@@ -96,8 +97,9 @@ class ShadeBehaviour {
     void tick(uint32_t now);
     // A command that may set the shade moving was queued as radio job ticket.
     void onTxQueued(uint32_t ticket, uint32_t now);
-    // A radio job started, finished, was aborted or dropped.
-    void onTxEvent(const somfy_tx_event_t &evt);
+    // A radio job started, finished, was aborted or dropped.  Whether it told
+    // onIssue() what that did to the shade: a lost stop or favorite.
+    bool onTxEvent(const somfy_tx_event_t &evt);
 
     // Commands from the web, MQTT and Home Assistant.  False when the radio
     // refused a command they sent.
@@ -148,6 +150,8 @@ class ShadeBehaviour {
 
     // Sends through the link, then hears the frame as every other shade has
     // and waits for it to go on air if it sets the shade moving.
+    // Sends a command.  trySend() leaves a refused one to the caller to report.
+    send_result_t trySend(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint16_t delayMs, bool priority, uint32_t now, uint16_t stopWaitMs = 0);
     send_result_t transmit(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint16_t delayMs, bool priority, uint32_t now, uint16_t stopWaitMs = 0);
     // Which way the shade is heading, 0 when it is at its target.
     struct Heading {

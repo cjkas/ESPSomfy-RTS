@@ -87,5 +87,7 @@ void LoopQueue::drain() {
         runDeviceOp(item);
         break;
     }
+    // While the radio refuses them, every waiting command runs in this pass.
+    emitNewIssues();
   }
 }

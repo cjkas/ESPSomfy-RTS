@@ -8,7 +8,10 @@ extern SomfyShadeController somfy;
 // The shade's and group's own sendCommand() reports a command that wasn't
 // sent.  Repeats and sensor commands don't go through it.
 static bool reported(bool sent, const char *name) {
-  if(!sent) reportShadeIssue(name, ISSUE_NOT_SENT, notTakenText());
+  if(!sent) {
+    const send_result_t refused = notTaken();
+    reportShadeIssue(name, ISSUE_NOT_SENT, refused.why, refused.severity);
+  }
   return sent;
 }
 

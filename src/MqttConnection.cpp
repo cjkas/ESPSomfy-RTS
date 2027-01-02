@@ -41,6 +41,10 @@ void MqttConnection::reset() {
   this->lastConnect = 0;
   this->connect();
 }
+void MqttConnection::settingsChange() {
+  this->disconnect();
+  this->failed = false;
+}
 bool MqttConnection::loop() {
   if(settings.MQTT.enabled && !rebootDelay.reboot && !this->suspended && !mqttClient.connected()) {
     resetTaskWdt();
@@ -151,8 +155,7 @@ bool MqttConnection::publish(const char *topic, const char *payload, bool retain
     else
       strlcpy(top, topic, sizeof(top));
     resetTaskWdt(); // Make sure we do not reboot here.
-    mqttClient.publish(top, payload, retain);
-    return true;
+    return mqttClient.publish(top, payload, retain);
   }
   return false;
 }

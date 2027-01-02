@@ -143,12 +143,16 @@ void SomfyShadeController::markTxPending(uint32_t remoteAddress, uint32_t ticket
 }
 uint32_t SomfyShadeController::shadesHearing(uint32_t remoteAddress) { return ::shadesHearing(this->shades, this->groups, remoteAddress); }
 void SomfyShadeController::processTxEvent(const somfy_tx_event_t &evt) {
-  // Groups first, so what it did to one of their shades, which says more,
-  // replaces it as the last issue.
+  bool reported = false;
+  for(uint8_t i = 0; i < SOMFY_MAX_SHADES; i++) {
+    if(this->shades[i].getShadeId() == 255) continue;
+    if(this->shades[i].processTxEvent(evt)) reported = true;
+    emitNewIssues(); // Each shade of a group can have one.
+  }
+  // What a lost group command did to its shades says more than that it was lost.
+  if(reported) return;
   for(uint8_t i = 0; i < SOMFY_MAX_GROUPS; i++)
     if(this->groups[i].getGroupId() != 255 && this->groups[i].getRemoteAddress() == evt.remoteAddress) reportTxIssue(this->groups[i].name, evt);
-  for(uint8_t i = 0; i < SOMFY_MAX_SHADES; i++)
-    if(this->shades[i].getShadeId() != 255) this->shades[i].processTxEvent(evt);
 }
 void SomfyShadeController::processWaitingFrame() {
   for(uint8_t i = 0; i < SOMFY_MAX_SHADES; i++)
@@ -354,6 +358,7 @@ void SomfyShadeController::loop() {
     if(this->shades[i].getShadeId() != 255) {
       this->shades[i].checkMovement();
       this->shades[i].setGPIOs();
+      emitNewIssues(); // Each shade can have a stop that wasn't sent.
     }
   }
   // Only commit the file once per second.

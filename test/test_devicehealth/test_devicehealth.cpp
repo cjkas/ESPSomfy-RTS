@@ -24,7 +24,7 @@ static std::vector<std::string> take(IssueBuffer &b, R receiver) {
   std::vector<std::string> texts;
   while(const issue_t *issue = b.waiting(receiver)) {
     texts.push_back(issue->text);
-    b.sent(receiver, issue->number);
+    b.sent(receiver, "healthy", *issue);
   }
   return texts;
 }
@@ -66,6 +66,28 @@ static void test_the_same_issue_after_a_while_is_new() {
   TEST_ASSERT_TRUE(report(b, "one", 10 + ISSUE_REPEAT_S));
   TEST_ASSERT_EQUAL_UINT32(10 + ISSUE_REPEAT_S, b.last().at);
   assertTaken(b, R::mqtt, {"one", "one"});
+}
+// Two shades whose commands fail in turn, or one failure after another.
+static void test_issues_that_take_turns_count_once_each() {
+  IssueBuffer b;
+  uint32_t now = 10;
+  TEST_ASSERT_TRUE(report(b, "A", now));
+  TEST_ASSERT_TRUE(report(b, "B", now));
+  for(int i = 0; i < 5; i++) {
+    now += ISSUE_REPEAT_S - 1;
+    TEST_ASSERT_FALSE(report(b, "A", now));
+    TEST_ASSERT_FALSE(report(b, "B", now));
+  }
+  TEST_ASSERT_FALSE(report(b, "A", now));
+  // The newest that was new, not the last to come back.
+  TEST_ASSERT_EQUAL_STRING("B", b.last().text);
+  TEST_ASSERT_EQUAL_UINT32(10, b.last().at);
+  assertTaken(b, R::mqtt, {"A", "B"});
+  // Each by its own time.
+  TEST_ASSERT_FALSE(report(b, "A", now + 500));
+  TEST_ASSERT_TRUE(report(b, "B", now + ISSUE_REPEAT_S));
+  TEST_ASSERT_FALSE(report(b, "A", now + ISSUE_REPEAT_S));
+  assertTaken(b, R::mqtt, {"B"});
 }
 static void test_an_issue_keeps_its_severity() {
   IssueBuffer b;
@@ -144,6 +166,146 @@ static void test_a_reused_slot_gets_its_own_time() {
     TEST_ASSERT_EQUAL_UINT32(1800000000 + i, b.last().epoch);
   }
 }
+// A receiver as HealthEvents.cpp has them.
+static int guards = 0;
+struct Guard {
+  Guard() { TEST_ASSERT_EQUAL(1, ++guards); }
+  ~Guard() { guards--; }
+};
+struct Receiver {
+  IssueBuffer b;
+  const char *radio = "healthy";
+  issue_send_t result = issue_send_t::sent;
+  std::string refuses;  // The one issue it never takes.
+  int sends = 0;
+  std::vector<std::string> got;
+  void send() {
+    sendHealth<Guard>(this->b, R::mqtt, [this]() { return this->radio; }, [this](const char *radio, const issue_t &issue) {
+      // Sending takes long, so never under the lock.
+      TEST_ASSERT_EQUAL(0, guards);
+      this->sends++;
+      if(this->result != issue_send_t::sent) return this->result;
+      if(!this->refuses.empty() && this->refuses == issue.text) return issue_send_t::failed;
+      this->got.push_back(std::string(radio) + "/" + issue.text + "/" + std::to_string(issue.epoch));
+      return issue_send_t::sent;
+    });
+    TEST_ASSERT_EQUAL(0, guards);
+  }
+  void assertGot(std::vector<std::string> expected) {
+    TEST_ASSERT_TRUE(this->got == expected);
+    this->got.clear();
+  }
+};
+static void test_the_health_is_sent_at_first_and_then_when_it_changes() {
+  Receiver r;
+  r.send();
+  r.assertGot({"healthy//0"});
+  r.send();
+  r.assertGot({});
+  r.radio = "not healthy";
+  r.send();
+  r.assertGot({"not healthy//0"});
+  report(r.b, "one", 1);
+  r.send();
+  r.assertGot({"not healthy/one/0"});
+  // The radio on its own sends the last issue with it.
+  r.radio = "healthy";
+  r.send();
+  r.assertGot({"healthy/one/0"});
+  r.send();
+  r.assertGot({});
+}
+// As loop() does it: sent as they come, more than the buffer holds.
+static void test_a_burst_gets_through_when_each_is_sent_as_it_comes() {
+  Receiver r;
+  std::vector<std::string> expected;
+  for(int i = 0; i < 3 * ISSUE_BUFFER; i++) {
+    report(r.b, std::to_string(i).c_str(), 1);
+    r.send();
+    expected.push_back("healthy/" + std::to_string(i) + "/0");
+  }
+  r.assertGot(expected);
+}
+static void test_all_that_wait_are_sent_in_one_go() {
+  Receiver r;
+  for(int i = 0; i < ISSUE_BUFFER; i++) report(r.b, std::to_string(i).c_str(), 1);
+  r.send();
+  r.assertGot({"healthy/0/0", "healthy/1/0", "healthy/2/0", "healthy/3/0", "healthy/4/0"});
+}
+static void test_issues_that_take_turns_are_sent_once_each() {
+  Receiver r;
+  for(const char *text : {"A", "B", "A", "B"}) {
+    report(r.b, text, 1);
+    r.send();
+  }
+  r.assertGot({"healthy/A/0", "healthy/B/0"});
+}
+static void test_a_receiver_that_went_away_gets_it_later() {
+  Receiver r;
+  report(r.b, "one", 1);
+  report(r.b, "two", 1);
+  r.result = issue_send_t::gone;
+  for(int i = 0; i < 2 * ISSUE_SEND_TRIES; i++) r.send();
+  // It stops at the first.
+  TEST_ASSERT_EQUAL(2 * ISSUE_SEND_TRIES, r.sends);
+  r.result = issue_send_t::sent;
+  r.send();
+  r.assertGot({"healthy/one/0", "healthy/two/0"});
+}
+static void test_an_issue_that_is_refused_is_tried_again() {
+  Receiver r;
+  report(r.b, "one", 1);
+  r.result = issue_send_t::failed;
+  for(int i = 0; i < ISSUE_SEND_TRIES - 1; i++) r.send();
+  TEST_ASSERT_EQUAL(ISSUE_SEND_TRIES - 1, r.sends);
+  r.result = issue_send_t::sent;
+  r.send();
+  r.assertGot({"healthy/one/0"});
+}
+static void test_an_issue_that_can_not_be_sent_does_not_hold_up_the_others() {
+  Receiver r;
+  r.refuses = "long";
+  for(const char *text : {"one", "long", "two"}) report(r.b, text, 1);
+  for(int i = 0; i < ISSUE_SEND_TRIES; i++) r.send();
+  r.assertGot({"healthy/one/0", "healthy/two/0"});
+  const int sends = r.sends;
+  r.send();
+  TEST_ASSERT_EQUAL(sends, r.sends);
+  // Nor is it tried for ever when it is the last.
+  r.b.report(issue_severity_t::warning, "long", 2);
+  for(int i = 0; i < 2 * ISSUE_SEND_TRIES; i++) r.send();
+  TEST_ASSERT_EQUAL(sends + ISSUE_SEND_TRIES, r.sends);
+  report(r.b, "three", 3);
+  r.send();
+  r.assertGot({"healthy/three/0"});
+}
+static void test_the_last_issue_is_sent_again_once_it_has_its_time() {
+  Receiver r;
+  report(r.b, "one", 1);
+  report(r.b, "two", 2);
+  r.send();
+  r.got.clear();
+  r.b.clockIs(1800000010, 10);
+  r.send();
+  r.assertGot({"healthy/two/1800000002"});
+  r.b.clockIs(1800000020, 10);
+  r.send();
+  r.assertGot({});
+}
+static void test_a_new_connection_gets_the_health_again() {
+  Receiver r;
+  report(r.b, "one", 1);
+  r.send();
+  r.got.clear();
+  r.b.resend(R::mqtt);
+  r.send();
+  r.assertGot({"healthy/one/0"});
+  // Only what waits, when there is something: it ends with the last anyway.
+  report(r.b, "two", 1);
+  r.b.resend(R::mqtt);
+  r.send();
+  r.assertGot({"healthy/two/0"});
+}
 static void test_a_shade_issue_gives_the_reason_there_is() {
   char buff[ISSUE_SIZE];
   shadeIssueText(buff, sizeof(buff), "Kitchen", ISSUE_NOT_SENT, "The radio is paused");
@@ -171,6 +333,7 @@ int main(int, char **) {
   RUN_TEST(test_a_new_issue_replaces_the_last);
   RUN_TEST(test_an_issue_that_keeps_coming_back_counts_once);
   RUN_TEST(test_the_same_issue_after_a_while_is_new);
+  RUN_TEST(test_issues_that_take_turns_count_once_each);
   RUN_TEST(test_an_issue_keeps_its_severity);
   RUN_TEST(test_the_same_text_at_another_severity_is_new);
   RUN_TEST(test_a_text_too_long_is_cut_and_still_repeats);
@@ -180,6 +343,15 @@ int main(int, char **) {
   RUN_TEST(test_nothing_waits_for_a_receiver_that_is_off);
   RUN_TEST(test_issues_from_before_the_clock_was_set_get_their_time);
   RUN_TEST(test_a_reused_slot_gets_its_own_time);
+  RUN_TEST(test_the_health_is_sent_at_first_and_then_when_it_changes);
+  RUN_TEST(test_a_burst_gets_through_when_each_is_sent_as_it_comes);
+  RUN_TEST(test_all_that_wait_are_sent_in_one_go);
+  RUN_TEST(test_issues_that_take_turns_are_sent_once_each);
+  RUN_TEST(test_a_receiver_that_went_away_gets_it_later);
+  RUN_TEST(test_an_issue_that_is_refused_is_tried_again);
+  RUN_TEST(test_an_issue_that_can_not_be_sent_does_not_hold_up_the_others);
+  RUN_TEST(test_the_last_issue_is_sent_again_once_it_has_its_time);
+  RUN_TEST(test_a_new_connection_gets_the_health_again);
   RUN_TEST(test_a_shade_issue_gives_the_reason_there_is);
   RUN_TEST(test_every_shade_issue_fits);
   return UNITY_END();

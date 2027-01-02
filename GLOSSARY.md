@@ -40,7 +40,7 @@ The radio task also checks a radio that works once a minute while it has nothing
 What people are told about the radio: *healthy*, *not healthy* while it has a radio fault, or *disabled*. A radio that only doesn't receive is not healthy, even where it still sends.
 
 **Last issue**
-The latest thing that went wrong in any part of the device, as a text for people. Only what the user can act on, or what explains why a shade didn't do what was asked; the rest goes to the log. It stays after the trouble is over. The five latest issues wait in a buffer until MQTT and the sockets have them. Its severity, error or warning, is the level it is logged at.
+The latest thing that went wrong in any part of the device, as a text for people. Only what the user can act on, or what explains why a shade didn't do what was asked; the rest goes to the log. It stays after the trouble is over. The five latest issues wait in a buffer until MQTT and the sockets have them, and one of them coming back within ten minutes is not a new one. Its severity, error or warning, is the level it is logged at.
 _Avoid_: error (a refused request), fault (the radio's)
 
 **Rolling code**

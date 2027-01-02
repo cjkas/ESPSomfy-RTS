@@ -113,12 +113,13 @@ struct Rig {
       this->b.tick(this->now);
     }
   }
-  void event(tx_event_t type, uint32_t ticket) {
+  // Whether the shade reported what it did.
+  bool event(tx_event_t type, uint32_t ticket) {
     somfy_tx_event_t evt;
     evt.type = type;
     evt.ticket = ticket;
     evt.at = this->now;
-    this->b.onTxEvent(evt);
+    return this->b.onTxEvent(evt);
   }
   // The radio starts the last job sent.
   void onAir() { this->event(tx_event_t::started, this->lastSent().ticket); }
@@ -1083,7 +1084,7 @@ static void test_a_lost_stop_is_an_issue() {
   dropped.onAir();
   dropped.run(4100);
   assertIssues(dropped, {});
-  dropped.event(tx_event_t::dropped, dropped.lastSent().ticket);
+  TEST_ASSERT_TRUE(dropped.event(tx_event_t::dropped, dropped.lastSent().ticket));
   assertIssues(dropped, {ISSUE_STOP});
   Rig refused;
   refused.b.moveToTarget(40, -1, refused.now);
@@ -1099,7 +1100,7 @@ static void test_a_lost_favorite_is_an_issue() {
     r.b.restore(30, 0, 70, -1);
     r.b.setMyPosition(30, -1, r.now);
     if(end == tx_event_t::aborted) r.onAir();
-    r.event(end, r.lastSent().ticket);
+    TEST_ASSERT_TRUE(r.event(end, r.lastSent().ticket));
     assertIssues(r, {ISSUE_FAVORITE});
   }
   Rig refused;
@@ -1128,6 +1129,50 @@ static void test_a_refused_stop_or_favorite_gives_the_reason() {
   assertIssues(favorite, {ISSUE_FAVORITE});
   TEST_ASSERT_EQUAL_STRING("Why", favorite.events.cause.why);
   TEST_ASSERT_TRUE(favorite.events.cause.severity == issue_severity_t::error);
+}
+static void test_a_refused_command_is_one_issue() {
+  Rig command;
+  command.link.refuseNext = true;
+  command.link.refuseWhy = "Why";
+  TEST_ASSERT_FALSE(command.b.sendCommand(somfy_commands::Down, 1, 0, command.now));
+  assertIssues(command, {ISSUE_NOT_SENT});
+  TEST_ASSERT_EQUAL_STRING("Why", command.events.cause.why);
+  Rig move;
+  move.link.refuseNext = true;
+  TEST_ASSERT_FALSE(move.b.moveToTarget(40, -1, move.now));
+  assertIssues(move, {ISSUE_NOT_SENT});
+  Rig tilt;
+  tilt.settings.tiltType = tilt_types::tiltonly;
+  tilt.link.refuseNext = true;
+  TEST_ASSERT_FALSE(tilt.b.moveToTiltTarget(40, tilt.now));
+  assertIssues(tilt, {ISSUE_NOT_SENT});
+  // The move there is refused, so there is no long press to lose.
+  Rig favorite;
+  favorite.link.refuseNext = true;
+  TEST_ASSERT_FALSE(favorite.b.setMyPosition(30, -1, favorite.now));
+  assertIssues(favorite, {ISSUE_NOT_SENT});
+}
+// The caller reports it then, with the name of the shade or its group.
+static void test_a_dropped_move_is_left_to_the_caller() {
+  Rig r;
+  r.b.moveToTarget(40, -1, r.now);
+  TEST_ASSERT_FALSE(r.event(tx_event_t::dropped, r.lastSent().ticket));
+  assertIssues(r, {});
+}
+// A group's stop has the group's ticket, and the shade never sent it.
+static void test_a_lost_stop_of_a_group_is_the_shades_issue() {
+  Rig r;
+  r.b.moveToTarget(100, -1, r.now);
+  r.onAir();
+  r.run(3000);
+  r.b.onGroupCommand(somfy_commands::My, 1, 77, r.now);
+  TEST_ASSERT_TRUE(r.event(tx_event_t::dropped, 77));
+  assertIssues(r, {ISSUE_STOP});
+  // Nothing was lost on a shade that stood still.
+  Rig still;
+  still.b.onGroupCommand(somfy_commands::My, 1, 77, still.now);
+  TEST_ASSERT_FALSE(still.event(tx_event_t::dropped, 77));
+  assertIssues(still, {});
 }
 static void test_a_move_that_went_out_is_no_issue() {
   Rig r;
@@ -1210,6 +1255,9 @@ int main(int argc, char **argv) {
   RUN_TEST(test_a_lost_stop_is_an_issue);
   RUN_TEST(test_a_lost_favorite_is_an_issue);
   RUN_TEST(test_a_refused_stop_or_favorite_gives_the_reason);
+  RUN_TEST(test_a_refused_command_is_one_issue);
+  RUN_TEST(test_a_dropped_move_is_left_to_the_caller);
+  RUN_TEST(test_a_lost_stop_of_a_group_is_the_shades_issue);
   RUN_TEST(test_a_move_that_went_out_is_no_issue);
   return UNITY_END();
 }

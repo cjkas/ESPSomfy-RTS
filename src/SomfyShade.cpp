@@ -102,10 +102,10 @@ void SomfyShade::processWaitingFrame() { this->behaviour.onWaitingFrame(millis()
 void SomfyShade::processInternalCommand(somfy_commands cmd, uint8_t repeat, uint32_t ticket) { this->behaviour.onGroupCommand(cmd, repeat, ticket, millis()); }
 void SomfyShade::checkMovement() { this->behaviour.tick(millis()); }
 void SomfyShade::markTxPending(uint32_t ticket) { this->behaviour.onTxQueued(ticket, millis()); }
-void SomfyShade::processTxEvent(const somfy_tx_event_t &evt) {
-  // First, so a stop or favorite that was lost, which says more, replaces it.
-  if(evt.remoteAddress == this->getRemoteAddress()) reportTxIssue(this->name, evt);
-  this->behaviour.onTxEvent(evt);
+bool SomfyShade::processTxEvent(const somfy_tx_event_t &evt) {
+  // A stop or favorite that was lost says more than that a command was.
+  if(this->behaviour.onTxEvent(evt)) return true;
+  return evt.remoteAddress == this->getRemoteAddress() && reportTxIssue(this->name, evt);
 }
 bool SomfyShade::sendCommand(somfy_commands cmd) { return this->sendCommand(cmd, this->repeats); }
 bool SomfyShade::sendCommand(somfy_commands cmd, uint8_t repeat, uint8_t stepSize) {
@@ -121,9 +121,7 @@ bool SomfyShade::setMyPosition(int8_t pos, int8_t tilt) { return this->behaviour
 bool SomfyShade::moveToMyPosition() { return this->behaviour.moveToMyPosition(millis()); }
 void SomfyShade::setPosition(float pos, float tilt) { this->behaviour.setPosition(pos, tilt); }
 send_result_t SomfyShade::send(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint16_t delayMs, bool priority, uint16_t stopWaitMs) {
-  const send_result_t result = SomfyRemote::sendCommandAfter(cmd, repeat, stepSize, delayMs, priority, true, stopWaitMs);
-  if(!result) reportShadeIssue(this->name, ISSUE_NOT_SENT, result.why, result.severity);
-  return result;
+  return SomfyRemote::sendCommandAfter(cmd, repeat, stepSize, delayMs, priority, true, stopWaitMs);
 }
 void SomfyShade::onIssue(const char *what, const send_result_t &cause) {
   reportShadeIssue(this->name, what, cause.why ? cause.why : somfy.transceiver.refusalText(), cause.severity);

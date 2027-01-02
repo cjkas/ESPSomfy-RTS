@@ -95,7 +95,7 @@ void setup() {
     const bool newCrash = reason == ESP_RST_PANIC || reason == ESP_RST_TASK_WDT ||
       reason == ESP_RST_INT_WDT || reason == ESP_RST_WDT;
 #define CRASH_LOG(fmt, ...) do { if(newCrash) ESP_LOGW(TAG, fmt, ##__VA_ARGS__); else ESP_LOGI(TAG, fmt, ##__VA_ARGS__); } while(0)
-    if(newCrash) ESP_LOGW(TAG, "*** Crash coredump from the last boot ***");
+    if(newCrash) ESP_LOGE(TAG, "*** Crash coredump from the last boot ***");
     else ESP_LOGI(TAG, "Stored coredump from an earlier crash");
     // exc_task isn't always terminated.
     CRASH_LOG("  Task: %.*s", (int)sizeof(summary.exc_task), summary.exc_task);

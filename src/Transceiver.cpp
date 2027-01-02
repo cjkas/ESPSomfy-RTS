@@ -966,6 +966,8 @@ void Transceiver::loop() {
       ESP_LOGW(TAG, "Radio TX cut short %s for %d", translateSomfyCommand(evt.cmd).c_str(), evt.remoteAddress);
     // Line the simulated shades up with what actually went on air.
     somfy.processTxEvent(evt);
+    // A flush drops every waiting job at once.
+    emitNewIssues();
   }
   if(scanEmitPending.exchange(false)) this->emitFrequencyScan();
   this->emitRadioState();

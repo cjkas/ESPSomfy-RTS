@@ -115,7 +115,8 @@ class SomfyShade : public SomfyRemote, public ShadeSettings, private MotorLink, 
     // ticket is the radio job of the group that sent cmd.
     void processInternalCommand(somfy_commands cmd, uint8_t repeat, uint32_t ticket);
     void markTxPending(uint32_t ticket);
-    void processTxEvent(const somfy_tx_event_t &evt);
+    // Whether it reported an issue.
+    bool processTxEvent(const somfy_tx_event_t &evt);
     bool isToggle() { return isToggleShade(this->shadeType); }
     bool moveToTarget(float pos, float tilt = -1.0f);
     // These return false when the radio refused a command they sent.

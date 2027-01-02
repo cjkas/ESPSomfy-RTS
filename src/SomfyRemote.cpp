@@ -84,8 +84,7 @@ send_result_t SomfyRemote::sendCommandAfter(somfy_commands cmd, uint8_t repeat, 
     // Only simulate the command if it is actually going on air.
     result.ticket = somfy.sendFrame(frame, repeat, somfy.shadesHearing(frame.remoteAddress), delayMs, priority, stopWaitMs);
     if(result.ticket == 0) {
-      result.why = notTakenText();
-      return result;
+      return notTaken();
     }
   }
   result.sent = true;
@@ -136,14 +135,18 @@ uint16_t SomfyRemote::peekNextRollingCode() {
     return code;
   });
 }
-void SomfyRemote::commitRollingCode(uint16_t code) {
+// Sending goes on with the code in memory when it can't be saved.
+static void saveRollingCode(const char *key, uint16_t code) {
   Preferences pref;
-  if(!pref.begin("ShadeCodes")) {
-    ESP_LOGE(TAG, "commitRollingCode() pref.begin(ShadeCodes) FAILED");
+  // putUShort() returns what it wrote, 0 when the storage is full.
+  if(!pref.begin("ShadeCodes") || pref.putUShort(key, code) == 0) {
+    ESP_LOGE(TAG, "Unable to save rolling code %u for %s", code, key);
     reportIssue(issue_severity_t::error, "A rolling code couldn't be saved: a motor may ignore commands after a restart");
   }
-  pref.putUShort(this->m_remotePrefId, code);
   pref.end();
+}
+void SomfyRemote::commitRollingCode(uint16_t code) {
+  saveRollingCode(this->m_remotePrefId, code);
   this->p_lastRollingCode(code);
   this->m_rollingCodeSynced = true;
 }
@@ -153,11 +156,8 @@ uint16_t SomfyRemote::p_lastRollingCode(uint16_t code) {
   return old;
 }
 uint16_t SomfyRemote::setRollingCode(uint16_t code) {
-  Preferences pref;
   if(this->lastRollingCode != code) {
-    pref.begin("ShadeCodes");
-    pref.putUShort(this->m_remotePrefId, code);
-    pref.end();  
+    saveRollingCode(this->m_remotePrefId, code);
     this->lastRollingCode = code;
     this->m_rollingCodeSynced = true;
     ESP_LOGD(TAG, "Setting Last Rolling code %d", this->lastRollingCode);
