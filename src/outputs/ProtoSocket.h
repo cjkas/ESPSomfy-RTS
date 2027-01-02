@@ -6,6 +6,7 @@
 #include "ShadeRequests.h"
 #include "ProtoFrame.h"
 
+struct device_health_t;
 class SomfyShade;
 class SomfyGroup;
 class SomfyRoom;
@@ -42,6 +43,8 @@ class ProtoSocket {
     void settingsChanged(uint32_t savedBy, const char *section);
     // radioState, to every client: whether the radio works, and why not.
     void radioState(bool enabled, bool ready, const char *error);
+    // health, to every client: whether the radio works, and the last issue.
+    void health(const device_health_t &health);
     // Closes every client, as a security save does: their tokens may no
     // longer be good, or they had none.  savedBy is closed once its reply has
     // gone, so it reads its new token first.
@@ -72,6 +75,8 @@ class ProtoSocket {
     bool subscribed(proto_feed_t feed) const;
     ProtoWriter beginFeed(proto_type_t type);
     void endFeed(proto_feed_t feed);
+    // Whether a client has had its sync, for what must not go out to nobody.
+    bool hasSynced() const;
     static void wsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client, AwsEventType type, void *arg, uint8_t *data, size_t len);
   private:
     // On loop()'s task, with a client to send to: nothing is formatted for

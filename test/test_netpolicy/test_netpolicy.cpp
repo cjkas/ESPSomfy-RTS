@@ -1,4 +1,5 @@
 #include <unity.h>
+#include <initializer_list>
 #include "NetPolicy.h"
 
 void setUp() {}
@@ -108,6 +109,47 @@ static void test_pending_is_kept_when_the_other_link_goes_down() {
   TEST_ASSERT_TRUE(p.take() == C::ethernet);
 }
 
+/*********************************************************************
+ * LinkWatch
+ ********************************************************************/
+static void test_a_lost_connection_is_noticed_once() {
+  for(C type : {C::wifi, C::ethernet}) {
+    LinkWatch w;
+    TEST_ASSERT_TRUE(w.lost(type, 1000) == C::unset);
+    TEST_ASSERT_TRUE(w.lost(type, 2000) == C::unset);
+    TEST_ASSERT_TRUE(w.lost(C::unset, 3000) == type);
+    TEST_ASSERT_TRUE(w.lost(C::unset, 4000) == C::unset);
+    w.lost(type, 5000);
+    TEST_ASSERT_TRUE(w.lost(C::unset, 6000) == type);
+  }
+}
+static void test_never_connected_loses_nothing() {
+  LinkWatch w;
+  TEST_ASSERT_TRUE(w.lost(C::unset, 1000) == C::unset);
+  TEST_ASSERT_TRUE(w.lost(C::unset, 100000) == C::unset);
+}
+static void test_wifi_standing_in_for_ethernet_is_a_loss_but_not_the_other_way() {
+  LinkWatch w;
+  w.lost(C::wifi, 1000);
+  TEST_ASSERT_TRUE(w.lost(C::ethernet, 2000) == C::unset);
+  TEST_ASSERT_TRUE(w.lost(C::wifi, 3000) == C::ethernet);
+}
+static void test_moving_to_another_ap_loses_nothing() {
+  LinkWatch w;
+  w.lost(C::wifi, 1000);
+  w.expectDrop(1000);
+  TEST_ASSERT_TRUE(w.lost(C::unset, 1001) == C::unset);
+  TEST_ASSERT_TRUE(w.lost(C::wifi, 5000) == C::unset);
+}
+static void test_a_move_to_another_ap_that_fails_is_a_loss() {
+  LinkWatch w;
+  w.lost(C::wifi, 1000);
+  w.expectDrop(1000);
+  TEST_ASSERT_TRUE(w.lost(C::unset, 1000 + LINK_DROP_GRACE_MS - 1) == C::unset);
+  TEST_ASSERT_TRUE(w.lost(C::unset, 1000 + LINK_DROP_GRACE_MS) == C::wifi);
+  TEST_ASSERT_TRUE(w.lost(C::unset, 1001 + LINK_DROP_GRACE_MS) == C::unset);
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_wifi_with_an_ssid_uses_wifi);
@@ -130,5 +172,10 @@ int main(int, char **) {
   RUN_TEST(test_pending_is_taken_once);
   RUN_TEST(test_pending_is_dropped_when_that_link_goes_down_first);
   RUN_TEST(test_pending_is_kept_when_the_other_link_goes_down);
+  RUN_TEST(test_a_lost_connection_is_noticed_once);
+  RUN_TEST(test_never_connected_loses_nothing);
+  RUN_TEST(test_wifi_standing_in_for_ethernet_is_a_loss_but_not_the_other_way);
+  RUN_TEST(test_moving_to_another_ap_loses_nothing);
+  RUN_TEST(test_a_move_to_another_ap_that_fails_is_a_loss);
   return UNITY_END();
 }

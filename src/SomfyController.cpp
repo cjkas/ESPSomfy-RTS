@@ -10,6 +10,7 @@
 #include "Somfy.h"
 #include "MqttConnection.h"
 #include "LoopQueue.h"
+#include "IssueReport.h"
 #include "ShadeRequests.h"
 #include "SomfyShadeOps.h"
 #include "esp_core_dump.h"
@@ -76,6 +77,7 @@ static void onAllocFailed(size_t size, uint32_t caps, const char *function) {
   esp_rom_printf("Alloc of %u bytes (caps 0x%" PRIx32 ") failed in %s: free %u, largest block %u, min free %u\n",
     (unsigned)size, caps, function ? function : "?", (unsigned)heap_caps_get_free_size(caps),
     (unsigned)heap_caps_get_largest_free_block(caps), (unsigned)heap_caps_get_minimum_free_size(caps));
+  reportAllocFailed();
 }
 
 void setup() {
@@ -83,6 +85,7 @@ void setup() {
   BoardProfile::begin();
   heap_caps_register_failed_alloc_callback(onAllocFailed);
   ESP_LOGI(TAG, "Startup/Boot....");
+  reportRestartCause();
   esp_core_dump_summary_t summary;
   if (esp_core_dump_get_summary(&summary) == ESP_OK) {
     // The dump stays in flash until the next crash replaces it, so it can still
@@ -92,7 +95,7 @@ void setup() {
     const bool newCrash = reason == ESP_RST_PANIC || reason == ESP_RST_TASK_WDT ||
       reason == ESP_RST_INT_WDT || reason == ESP_RST_WDT;
 #define CRASH_LOG(fmt, ...) do { if(newCrash) ESP_LOGW(TAG, fmt, ##__VA_ARGS__); else ESP_LOGI(TAG, fmt, ##__VA_ARGS__); } while(0)
-    if(newCrash) ESP_LOGW(TAG, "*** Crash coredump from the last boot ***");
+    if(newCrash) ESP_LOGE(TAG, "*** Crash coredump from the last boot ***");
     else ESP_LOGI(TAG, "Stored coredump from an earlier crash");
     // exc_task isn't always terminated.
     CRASH_LOG("  Task: %.*s", (int)sizeof(summary.exc_task), summary.exc_task);
@@ -132,6 +135,7 @@ void setup() {
       ESP_LOGI(TAG, "File system mounted successfully");
   } else {
       ESP_LOGE(TAG, "LittleFS mount failed!");
+      reportIssue(issue_severity_t::error, "The file system didn't mount: the shades and settings files can't be read");
   }
   settings.begin();
   if(WiFi.status() == WL_CONNECTED) WiFi.disconnect(true);
@@ -179,6 +183,7 @@ void loop() {
   esp_task_wdt_reset();
   // What changed in this pass goes out once, to MQTT and the sockets.
   somfy.sendChanges();
+  emitHealth();
   logIfSlow(TAG, "Loop changes", timing.lap(), LOOP_SLOW_MS);
   esp_task_wdt_reset();
   if(net.connected() || net.softAPOpened) {

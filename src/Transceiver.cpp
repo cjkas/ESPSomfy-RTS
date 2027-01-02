@@ -18,6 +18,7 @@
 #include "BootPins.h"
 #include "PinOffer.h"
 #include "ConfigSettings.h"
+#include "IssueReport.h"
 #include "Somfy.h"
 #include "outputs/ProtoSocket.h"
 #include "ProtoSync.h"
@@ -648,6 +649,7 @@ void transceiver_config_t::load() {
     radio_pin_problem_t problem;
     if(this->setUsablePins(choices, std::size(choices), problem) > 0) {
       ESP_LOGW(TAG, "Radio %s was on GPIO%u, which this chip can't use: the radio takes this chip's default pins", problem.name, problem.pin);
+      reportIssue(issue_severity_t::warning, "The radio was on GPIO%u (%s), which this chip can't use: it now has the default pins", problem.pin, problem.name);
       putPins(pref, this->pins());
     }
     this->frequency = pref.getFloat("frequency", this->frequency);  // float
@@ -729,13 +731,28 @@ static void logReadings(const radio_readings_t &r, float frequency) {
     r.partnum, r.version, r.iocfg0, r.iocfg2, r.pktctrl0, r.mdmcfg2, r.mcsm0, r.frend0, r.paOn, r.paSet, frequency, radioFrequencyMHz(r.freqWord));
 }
 
+// cpt_synchro_hw is updated by the RX interrupt and read here from the radio task.
+static bool rxInProgress() { return *(volatile uint8_t *)&somfy_rx.cpt_synchro_hw != 0; }
+// Gives a remote that is transmitting right now the time to finish.
+static void waitForRxIdle() {
+  for(uint32_t waited = 0; rxInProgress() && waited < TX_RX_IDLE_WAIT; waited += 5)
+    vTaskDelay(pdMS_TO_TICKS(5));
+}
 void Transceiver::setFault(radio_fault_t fault) {
   this->config.radioInit = this->config.enabled && fault == radio_fault_t::none;
   this->_available = this->config.radioInit;
   this->_sends = this->config.enabled && radioSends(BoardProfile::integratedRadio, fault);
+  this->_lastCheck = millis();
   const radio_fault_t before = this->_fault.exchange(fault);
+  // The radio task may be asleep with nothing to wait for, as when the radio
+  // was disabled: it works out again when to check or recover it.
+  if(txTaskHandle && xTaskGetCurrentTaskHandle() != txTaskHandle) xTaskNotifyGive(txTaskHandle);
   if(fault == before) return;
-  if(fault != radio_fault_t::none) ESP_LOGE(TAG, "%s", radioFaultText(fault, BoardProfile::integratedRadio));
+  if(fault != radio_fault_t::none) {
+    const char *text = radioFaultText(fault, BoardProfile::integratedRadio);
+    ESP_LOGE(TAG, "%s", text);
+    reportIssue(issue_severity_t::error, "%s", text);
+  }
   else if(this->config.enabled) ESP_LOGW(TAG, "The radio works again");
 }
 radio_fault_t Transceiver::setupRadio() {
@@ -816,7 +833,10 @@ void transceiver_config_t::apply() {
       radio.setFault(radio_fault_t::hung);
       return;
     }
-    if(step.hangs > 0) ESP_LOGW(TAG, "The radio setup hung on the last boot, trying again (%u of %u)", step.hangs, RADIO_INIT_TRIES - 1);
+    if(step.hangs > 0) {
+      ESP_LOGW(TAG, "The radio setup hung on the last boot, trying again (%u of %u)", step.hangs, RADIO_INIT_TRIES - 1);
+      reportIssue(issue_severity_t::warning, "The radio setup hung on the last boot: check the radio's wiring");
+    }
     ESP_LOGD(TAG, "Applying radio settings - Setting Data Pins RX:%u TX:%u", this->RXPin, this->TXPin);
     // The pins the CC1101 drives: at power-up GDO0 puts out a clock, GDO2
     // CHIP_RDYn, and SO follows CHIP_RDYn while CSN is low.  Once it is
@@ -844,18 +864,22 @@ void transceiver_config_t::apply() {
 radio_fault_t Transceiver::recover() {
   this->_lastRecovery = millis();
   this->_recoveryAsked = false;
+  const radio_fault_t before = this->fault();
   {
     TxQueueLock qlock;
     this->sched.recovering(true, millis());
   }
   // Trying to transmit puts nothing on air: the TX pin is low, which is no
   // carrier.
-  const radio_fault_t fault = radioRecover(BoardProfile::integratedRadio, this->fault(),
+  const radio_fault_t fault = radioRecover(BoardProfile::integratedRadio, before,
     [this]() { return this->setupRadio(); }, []() { delay(RADIO_SETUP_PAUSE_MS); },
     [this]() { return this->beginTransmit(); },
     [this]() { ELECHOUSE_cc1101.setSidle(); return this->startReceive(); });
   this->_recoveryFailed = !radioSends(BoardProfile::integratedRadio, fault);
   this->setFault(fault);
+  // No fault was ever published, so this is all there is to see of it.
+  if(before == radio_fault_t::none && fault == radio_fault_t::none)
+    reportIssue(issue_severity_t::warning, "The radio stopped working and was set up again");
   TxQueueLock qlock;
   this->sched.recovering(false, millis());
   return fault;
@@ -879,6 +903,37 @@ void Transceiver::recoverIdle() {
     this->_lastRecovery = millis();
     return;
   }
+  this->recover();
+}
+uint32_t Transceiver::checkWait() {
+  // Read before the clock, as in recoveryWait().
+  const uint32_t last = this->_lastCheck;
+  return radioCheckWait(this->config.enabled, this->fault(), millis() - last);
+}
+// jobInMs is how long until a delayed job is due.
+void Transceiver::checkIdle(uint32_t jobInMs) {
+  // Reading the registers doesn't end a reception, but setting the radio up
+  // again would, so leave a frame the time to arrive.  A job goes first, a stop
+  // above all: the check is still due after it.
+  for(uint32_t waited = 0; rxInProgress() && waited < TX_RX_IDLE_WAIT; waited += 5)
+    if(waited >= jobInMs || ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5)) != 0) return;
+  RadioLock lock;
+  // A save may have set the radio up while this waited.
+  if(this->checkWait() != 0) return;
+  this->_lastCheck = millis();
+  // An update or a frequency scan has the radio, see recoverIdle().
+  if(this->txSuspended() || rxmode != 1) return;
+  radio_readings_t r;
+  uint8_t state = 0;
+  const radio_fault_t fault = radioCheckIdle([this, &r, &state]() {
+    ELECHOUSE_cc1101.clearFailed();
+    r = readRadio();
+    state = readMarcState();
+    return radioIdleFault(radioSetupFault(!ELECHOUSE_cc1101.failed(), r, this->config.frequency, BoardProfile::integratedRadio), state);
+  });
+  if(fault == radio_fault_t::none) return;
+  ESP_LOGW(TAG, "The radio stopped while idle, MARCSTATE=0x%02X: setting it up again", state);
+  logReadings(r, this->config.frequency);
   this->recover();
 }
 void Transceiver::emitRadioState() {
@@ -911,6 +966,8 @@ void Transceiver::loop() {
       ESP_LOGW(TAG, "Radio TX cut short %s for %d", translateSomfyCommand(evt.cmd).c_str(), evt.remoteAddress);
     // Line the simulated shades up with what actually went on air.
     somfy.processTxEvent(evt);
+    // A flush drops every waiting job at once.
+    emitNewIssues();
   }
   if(scanEmitPending.exchange(false)) this->emitFrequencyScan();
   this->emitRadioState();
@@ -1028,8 +1085,6 @@ void Transceiver::resumeTx(uint8_t reason) {
   TxQueueLock lock;
   this->sched.resume(reason);
 }
-// cpt_synchro_hw is updated by the RX interrupt and read here from the radio task.
-static bool rxInProgress() { return *(volatile uint8_t *)&somfy_rx.cpt_synchro_hw != 0; }
 bool Transceiver::transmitJob(somfy_tx_job_t &job) {
   somfy_tx_t &tx = job.tx;
   bool complete = true;
@@ -1057,8 +1112,7 @@ bool Transceiver::transmitJob(somfy_tx_job_t &job) {
 void Transceiver::runJob(somfy_tx_job_t &job) {
   if(job.repeater) {
     // Don't step on a remote that is transmitting right now.
-    for(uint32_t waited = 0; rxInProgress() && waited < TX_RX_IDLE_WAIT; waited += 5)
-      vTaskDelay(pdMS_TO_TICKS(5));
+    waitForRxIdle();
   }
   {
     RadioLock lock;
@@ -1120,6 +1174,13 @@ void Transceiver::txTask(void *arg) {
         continue;
       }
       if(recoveryMs < waitMs) waitMs = recoveryMs;
+      // Or to see whether one that should work still does.
+      const uint32_t checkMs = trans->checkWait();
+      if(checkMs == 0) {
+        trans->checkIdle(waitMs);
+        continue;
+      }
+      if(checkMs < waitMs) waitMs = checkMs;
       ulTaskNotifyTake(pdTRUE, waitMs == RADIO_WAIT_FOREVER ? portMAX_DELAY : pdMS_TO_TICKS(waitMs) + 1);
     }
   }
@@ -1132,7 +1193,10 @@ void Transceiver::startTxTask() {
   // Run beside loop() so the network stack on the other core is never held up.
   xTaskCreatePinnedToCore(Transceiver::txTask, "radio_tx", TX_TASK_STACK, this, TX_TASK_PRIORITY, &txTaskHandle, ARDUINO_RUNNING_CORE);
 #endif
-  if(!txTaskHandle) ESP_LOGE(TAG, "Unable to start radio TX task");
+  if(!txTaskHandle) {
+    ESP_LOGE(TAG, "Unable to start radio TX task");
+    reportIssue(issue_severity_t::error, "The radio task didn't start: no commands can be sent");
+  }
 }
 somfy_frame_t& Transceiver::lastFrame() { return this->frame; }
 bool Transceiver::prepareTransmit() {

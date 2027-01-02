@@ -4,6 +4,7 @@
 #include "esp_log.h"
 #include "LoopQueue.h"
 #include "ConfigFile.h"
+#include "IssueReport.h"
 #include "Somfy.h"
 #include "SomfyEditor.h"
 #include "Utils.h"
@@ -37,6 +38,7 @@ bool LoopQueue::submit(const loop_item_t &item, bool first) {
   QueueHandle_t q = static_cast<QueueHandle_t>(this->queue);
   if((first ? xQueueSendToFront(q, &item, 0) : xQueueSend(q, &item, 0)) != pdTRUE) {
     ESP_LOGE(TAG, "Loop queue full, dropping item");
+    reportIssue(issue_severity_t::error, "Too many requests at once: one was not run");
     return false;
   }
   return true;
@@ -67,6 +69,7 @@ void LoopQueue::drain() {
         // nothing to reboot for.
         if(!restored) {
           ESP_LOGE(TAG, "Restore failed, keeping the current settings");
+          reportIssue(issue_severity_t::error, "The backup wasn't restored: its file is not valid");
           break;
         }
         ESP_LOGI(TAG, "Rebooting ESP for restored settings...");
@@ -84,5 +87,7 @@ void LoopQueue::drain() {
         runDeviceOp(item);
         break;
     }
+    // While the radio refuses them, every waiting command runs in this pass.
+    emitNewIssues();
   }
 }

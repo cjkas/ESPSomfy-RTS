@@ -61,6 +61,26 @@ class ProtoViews {
         if (config.radioInit || !config.enabled) return '';
         return config.radioError || 'Radio Not Initialized';
     }
+    // The device's health from the model's status, which came ms ago: the
+    // radio's state, the last issue, its severity, how long ago that was and
+    // when, in epoch seconds or 0 while the device has no clock.  null for
+    // firmware that doesn't send it.
+    static health(status, ms) {
+        if (!status.radioHealth) return null;
+        const radio = status.radioHealth.charAt(0).toUpperCase() + status.radioHealth.slice(1);
+        const healthy = status.radioHealth !== 'not healthy';
+        if (!status.lastIssue) return { radio: radio, healthy: healthy, issue: 'None', severity: '', ago: '', time: 0 };
+        return { radio: radio, healthy: healthy, issue: status.lastIssue,
+            severity: status.issueSeverity,
+            ago: ProtoViews.ago(status.issueAge + Math.floor(ms / 1000)), time: status.issueTime || 0 };
+    }
+    static ago(seconds) {
+        if (seconds < 60) return 'just now';
+        if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+        if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`;
+        const days = Math.floor(seconds / 86400);
+        return days === 1 ? '1 day ago' : `${days} days ago`;
+    }
     // Where the radio is wired to the board (config.fixedPins) its six pins
     // can't be changed: the pin selects are disabled and the note shown.
     static showRadioPins(doc, fixed) {

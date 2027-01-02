@@ -451,7 +451,27 @@ function clearSocketWait() {
     for (let el of [...document.getElementsByClassName('socket-wait')]) el.remove();
     for (let el of [...document.getElementsByClassName('socket-error')]) el.remove();
 }
+// When the device last sent its health, for how long ago the last issue was.
+var healthAt = 0;
+function showHealth(status) {
+    let div = document.getElementById('divDeviceHealth');
+    if (!div) return;
+    let health = ProtoViews.health(status, Date.now() - healthAt);
+    div.style.display = health ? '' : 'none';
+    if (!health) return;
+    let radio = document.getElementById('spanRadioHealth');
+    radio.textContent = health.radio;
+    radio.classList.toggle('not-healthy', !health.healthy);
+    let severity = document.getElementById('spanIssueSeverity');
+    severity.textContent = { error: 'Error', warning: 'Warning' }[health.severity] || '';
+    severity.className = health.severity ? `issue-${health.severity}` : '';
+    // As text: it can hold a shade's name.
+    let issue = document.getElementById('spanLastIssue');
+    issue.title = health.time ? new Date(health.time * 1000).toLocaleString() : '';
+    issue.textContent = health.ago ? `${health.issue} (${health.ago})` : health.issue;
+}
 function showStatus(status) {
+    showHealth(status);
     firmware.procMemoryStatus({ free: status.freeHeap, max: status.maxHeap, min: status.minHeap, uptime: status.uptime });
     if (proto.model.header.connType === 'Ethernet') wifi.procEthernet({ connected: status.connected, speed: status.speed, fullduplex: status.fullDuplex });
     else wifi.procWifiStrength({ ssid: status.ssid, channel: status.channel, strength: status.strength });
@@ -495,6 +515,7 @@ function startSocket() {
         wifi.loadNetwork();
         somfy.loadSomfy();
         mqtt.loadMQTT();
+        healthAt = Date.now();
         showStatus(proto.model.status);
         if (first && ui.isConfigOpen()) subscribeConfigFeeds(true);
     });
@@ -527,6 +548,10 @@ function startSocket() {
     proto.on('memory', () => showStatus(proto.model.status));
     proto.on('wifi', () => showStatus(proto.model.status));
     proto.on('ethernet', () => showStatus(proto.model.status));
+    proto.on('health', () => {
+        healthAt = Date.now();
+        showHealth(proto.model.status);
+    });
     proto.on('frame', (d) => somfy.procRemoteFrame(ProtoViews.frame(proto.schema, d)));
     proto.on('frequencyScan', (d) => somfy.procFrequencyScan(ProtoViews.scan(proto.schema, d)));
     proto.on('shadeCommanded', (d) => console.log(d));

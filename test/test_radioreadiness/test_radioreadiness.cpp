@@ -585,6 +585,41 @@ static void test_one_try_gives_up_on_the_first_hang() {
   TEST_ASSERT_FALSE(radioInitStep(false, 0, 1).init);
 }
 
+static void test_a_working_radio_is_checked_once_a_minute() {
+  TEST_ASSERT_EQUAL_UINT32(RADIO_CHECK_MS, radioCheckWait(true, radio_fault_t::none, 0));
+  TEST_ASSERT_EQUAL_UINT32(1, radioCheckWait(true, radio_fault_t::none, RADIO_CHECK_MS - 1));
+  TEST_ASSERT_EQUAL_UINT32(0, radioCheckWait(true, radio_fault_t::none, RADIO_CHECK_MS));
+  TEST_ASSERT_EQUAL_UINT32(0, radioCheckWait(true, radio_fault_t::none, 0xFFFFFFFF));
+}
+// A disabled radio is left alone, and the recovery sees to one with a fault.
+static void test_no_other_radio_is_checked() {
+  TEST_ASSERT_EQUAL_UINT32(RADIO_RECOVERY_NEVER, radioCheckWait(false, radio_fault_t::none, RADIO_CHECK_MS));
+  for(uint8_t f = 1; f <= static_cast<uint8_t>(radio_fault_t::hung); f++)
+    TEST_ASSERT_EQUAL_UINT32(RADIO_RECOVERY_NEVER, radioCheckWait(true, static_cast<radio_fault_t>(f), RADIO_CHECK_MS));
+}
+static void test_an_idle_radio_has_to_be_receiving() {
+  for(uint8_t state = 0; state < 0x20; state++) {
+    const bool rx = state >= 0x0D && state <= 0x0F;  // RX, RX_END, RX_RST
+    TEST_ASSERT_EQUAL(rx ? radio_fault_t::none : radio_fault_t::receive, radioIdleFault(radio_fault_t::none, state));
+  }
+  // Only the 5 state bits count, and the registers go first.
+  TEST_ASSERT_EQUAL(radio_fault_t::none, radioIdleFault(radio_fault_t::none, 0xE0 | RADIO_MARCSTATE_RX));
+  TEST_ASSERT_EQUAL(radio_fault_t::not_responding, radioIdleFault(radio_fault_t::not_responding, RADIO_MARCSTATE_RX));
+  TEST_ASSERT_EQUAL(radio_fault_t::settings, radioIdleFault(radio_fault_t::settings, 0));
+}
+static void test_one_bad_read_is_not_a_fault() {
+  const auto checks = [](std::vector<radio_fault_t> found, size_t reads) {
+    size_t n = 0;
+    const radio_fault_t fault = radioCheckIdle([&]() { return found[n++]; });
+    TEST_ASSERT_EQUAL(reads, n);
+    return fault;
+  };
+  const radio_fault_t ok = radio_fault_t::none, gone = radio_fault_t::not_responding;
+  TEST_ASSERT_EQUAL(ok, checks({ok}, 1));
+  TEST_ASSERT_EQUAL(ok, checks({gone, ok}, 2));
+  TEST_ASSERT_EQUAL(gone, checks({radio_fault_t::settings, gone}, 2));
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_frequency_word_converts_to_mhz);
@@ -654,5 +689,9 @@ int main(int, char **) {
   RUN_TEST(test_waiting_for_a_state_stops_as_soon_as_it_is_there);
   RUN_TEST(test_waiting_for_a_state_gives_up_after_the_limit);
   RUN_TEST(test_a_task_held_up_past_the_limit_reads_the_state_once_more);
+  RUN_TEST(test_a_working_radio_is_checked_once_a_minute);
+  RUN_TEST(test_no_other_radio_is_checked);
+  RUN_TEST(test_an_idle_radio_has_to_be_receiving);
+  RUN_TEST(test_one_bad_read_is_not_a_fault);
   return UNITY_END();
 }

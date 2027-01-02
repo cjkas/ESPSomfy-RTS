@@ -58,6 +58,17 @@ uint32_t radioRecoveryWait(radio_fault_t fault, bool asked, uint32_t sinceLast) 
   return sinceLast >= interval ? 0 : interval - sinceLast;
 }
 
+uint32_t radioCheckWait(bool enabled, radio_fault_t fault, uint32_t sinceLast) {
+  if(!enabled || fault != radio_fault_t::none) return RADIO_RECOVERY_NEVER;
+  return sinceLast >= RADIO_CHECK_MS ? 0 : RADIO_CHECK_MS - sinceLast;
+}
+
+radio_fault_t radioIdleFault(radio_fault_t setupFault, uint8_t marcstate) {
+  if(setupFault != radio_fault_t::none) return setupFault;
+  const uint8_t state = marcstate & 0x1F;
+  return state >= RADIO_MARCSTATE_RX && state <= RADIO_MARCSTATE_RX_LAST ? radio_fault_t::none : radio_fault_t::receive;
+}
+
 bool radioJobComplete(bool allSent, radio_fault_t sentFault) { return allSent && sentFault == radio_fault_t::none; }
 
 bool radioIsTransmitting(uint8_t marcstate) { return (marcstate & 0x1F) == RADIO_MARCSTATE_TX; }

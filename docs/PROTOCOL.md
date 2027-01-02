@@ -41,7 +41,7 @@ The keys of `hello` (`fw`, `sh`) and of the schema itself (`T`, `F`, `E`, `Q`) n
 |---|---|---|
 | 1–15 | control | `hello` 1, `reply` 2, `next` 3, `sync` 4, `syncEnd` 5, `subscribe` 6, `unsubscribe` 7 |
 | 16–127 | client ops | commands: `shadeCommand` 16, `groupCommand` 17, `tiltCommand` 18, `repeatCommand` 19, `setPositions` 20, `setSensor` 21, `setMyPosition` 22, `unpairShade` 23, `setRollingCode` 24, `sendRemoteCommand` 25; edits: 26–44 (`addRoom` … `groupSortOrder`); reads: `getNextRoom` 45, `getNextShade` 46, `getNextGroup` 47, `groupOptions` 48; settings and the device: `getSettings` 49, `saveSettings` 50, `scanWifi` 51, `beginFrequencyScan` 52, `endFrequencyScan` 53, `reboot` 54 |
-| 128–255 | device events | `shadeState`, `shade`, `shadeRemoved`, `group`, `groupState`, `groupRemoved`, `room`, `roomRemoved`, `roomOrder`, `shadeOrder`, `groupOrder`, `shadeCommanded`, `memory`, `wifi`, `ethernet`, `frame`, `frequencyScan`, `repeaters`, `settingsChanged`, `wifiNetworks`, `radioState` |
+| 128–255 | device events | `shadeState`, `shade`, `shadeRemoved`, `group`, `groupState`, `groupRemoved`, `room`, `roomRemoved`, `roomOrder`, `shadeOrder`, `groupOrder`, `shadeCommanded`, `memory`, `wifi`, `ethernet`, `frame`, `frequencyScan`, `repeaters`, `settingsChanged`, `wifiNetworks`, `radioState`, `health` |
 
 A number is never reused. A retired type stays reserved.
 
@@ -53,7 +53,7 @@ A number is never reused. A retired type stays reserved.
    - `F`: fields, as `[key, name, kind, default]`, kind being `b` bool, `i` integer, `n` number, `s` string, `l` list, `o` object
    - `E`: error codes, as `[number, name]`
    - `Q`: feeds, as `[number, name]`
-3. Then the device: `header` (limits, starting address, what a new shade gets, server id, hostname, model, chip, whether it has an OTA slot, firmware, connection type, and the pins: see below), `rooms`, `shades`, `groups`, `repeaters` and `status` (memory, and WiFi or Ethernet). A frame is at most 4 KB, an item is never split across frames, and several sections can share one.
+3. Then the device: `header` (limits, starting address, what a new shade gets, server id, hostname, model, chip, whether it has an OTA slot, firmware, connection type, and the pins: see below), `rooms`, `shades`, `groups`, `repeaters` and `status` (memory, WiFi or Ethernet, and the health: see the `health` event). A frame is at most 4 KB, an item is never split across frames, and several sections can share one.
 4. The client sends `next` after each `sync` frame, and the device answers with the following one. With no `next` for 30 s the device closes the socket.
 5. `syncEnd` follows the last `sync` frame.
 
@@ -81,7 +81,10 @@ Events go out to every client from the moment it connects, so they can arrive du
 | `memory`, `wifi`, `ethernet` | every 30 s, WiFi only when the signal moved | |
 | `settingsChanged` | another client saved settings | `section` |
 | `radioState` | the radio stopped working, works again, or was turned on or off | `enabled`, `radioInit`, `radioError` |
+| `health` | the radio's health changed, there is a new issue, or the clock was set and the last one has its time | `radioHealth`: `healthy`, `not healthy` or `disabled`; `lastIssue`, `issueSeverity`, `issueAge`, `issueTime` |
 | `wifiNetworks` | a WiFi scan this client asked for is done; to that client only | `networks`, each with `ssid`, `channel`, `strength`, `macAddress` |
+
+`lastIssue` is the latest thing that went wrong in any part of the device, as a text for people: a radio fault, a command or a stop that wasn't sent, a lost network connection, a restart after a crash or a power dip. It is left out when there was none since the device started. It stays when the trouble is over, and one of the last 5 issues coming back within 10 minutes is not a new one: it gets no event and `lastIssue` stays the newest. One failure is one issue: a lost stop only says what the shade does now, not that a command was lost too, and a lost group command is the issue of its shades when it cost them a stop. `issueSeverity` is `error` or `warning`, the level the device logs it at, and is left out with `lastIssue`. `issueAge` is how many seconds ago it was when the frame was sent. `issueTime` is when it happened in epoch seconds, left out until the device has its time from NTP; the event is then sent again with it. Each issue has an event of its own, in order and as it happens. The last 5 wait while the network is down or no client has had its sync, and the next client gets them after it, so `issueAge` can be high. A radio that only doesn't receive is `not healthy` too. Firmware from before these fields leaves out `radioHealth`.
 
 ## Commands
 

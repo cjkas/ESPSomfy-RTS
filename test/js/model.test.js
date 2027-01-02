@@ -136,3 +136,19 @@ test('status events', () => {
     assert.equal(m.status.strength, -60);
     assert.equal(m.applyEvent('frame', { remoteAddress: 1 }), false);
 });
+
+test('the health comes with the sync and changes with its event', () => {
+    const schema = recordedSchema();
+    const m = new ProtoModel(schema);
+    // The recording is from firmware before the fields.
+    schema.add({ F: [['rh', 'radioHealth', 's', 0], ['lu', 'lastIssue', 's', 0], ['ia', 'issueAge', 'i', 0], ['iv', 'issueSeverity', 's', 0], ['it', 'issueTime', 'i', 0]] });
+    m.applySync({ status: schema.expand({ rh: 'healthy' }) });
+    assert.equal(m.status.radioHealth, 'healthy');
+    assert.equal(m.status.lastIssue, '');
+    assert.equal(m.status.issueAge, 0);
+    assert.equal(m.applyEvent('health', schema.expand({ rh: 'not healthy', lu: 'Gone', ia: 3, iv: 'error', it: 1800000000 })), true);
+    assert.deepEqual([m.status.radioHealth, m.status.lastIssue, m.status.issueAge, m.status.issueSeverity, m.status.issueTime], ['not healthy', 'Gone', 3, 'error', 1800000000]);
+    // The other status events leave it alone.
+    m.applyEvent('memory', {});
+    assert.equal(m.status.lastIssue, 'Gone');
+});

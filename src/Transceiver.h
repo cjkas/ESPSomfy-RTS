@@ -79,6 +79,8 @@ class Transceiver {
     std::atomic<bool> _recoveryFailed{false};
     // millis().  Written under the radio lock, the radio task reads it without.
     std::atomic<uint32_t> _lastRecovery{0};
+    // The same, for when the radio was last set up, used or checked.
+    std::atomic<uint32_t> _lastCheck{0};
     uint16_t _emittedState = 0xFFFF; // what radioState last told the clients
     static void handleReceive();
     static void txTask(void *arg);
@@ -107,6 +109,10 @@ class Transceiver {
     // The radio task's turn to recover the radio, and how long until then.
     void recoverIdle();
     uint32_t recoveryWait();
+    // The radio task's turn to check a radio that has nothing to send, and how
+    // long until then.
+    void checkIdle(uint32_t jobInMs);
+    uint32_t checkWait();
     bool mayTransmit() const;
     // Takes the radio out of TX.
     void leaveTransmit();

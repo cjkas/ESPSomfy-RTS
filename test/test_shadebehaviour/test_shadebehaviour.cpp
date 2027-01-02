@@ -33,6 +33,7 @@ struct FakeLink : MotorLink {
   uint16_t rollingCode = 100;
   uint32_t nextTicket = 1;
   bool refuseNext = false;
+  const char *refuseWhy = nullptr;
   uint32_t refuseFrom = 0;  // Refuses from this ticket on, 0 for never.
   bool gpio = false;
   FakeLink(somfy_frame_t &lastFrame, const RemoteSettings &remote) : lastFrame(lastFrame), remote(remote) {}
@@ -41,6 +42,8 @@ struct FakeLink : MotorLink {
     if(this->refuseFrom != 0 && this->nextTicket >= this->refuseFrom) return result;
     if(this->refuseNext) {
       this->refuseNext = false;
+      result.why = this->refuseWhy;
+      if(this->refuseWhy) result.severity = issue_severity_t::error;
       return result;
     }
     somfy_frame_t frame = this->lastFrame;
@@ -74,10 +77,16 @@ struct FakeEvents : ShadeEvents {
   std::vector<Command> commands;
   int saves = 0;
   int sensorFlags = 0;
+  std::vector<std::string> issues;
   void onChanged(uint16_t bits) override { this->changed |= bits; }
   void onCommand(somfy_commands cmd, const char *source, uint32_t) override { this->commands.push_back({cmd, source}); }
   void onSaveWanted() override { this->saves++; }
   void onSensorFlags() override { this->sensorFlags++; }
+  send_result_t cause;  // Of the last issue.
+  void onIssue(const char *what, const send_result_t &cause) override {
+    this->issues.push_back(what);
+    this->cause = cause;
+  }
 };
 
 // A shade with its settings, link and events, and a clock.
@@ -104,12 +113,13 @@ struct Rig {
       this->b.tick(this->now);
     }
   }
-  void event(tx_event_t type, uint32_t ticket) {
+  // Whether the shade reported what it did.
+  bool event(tx_event_t type, uint32_t ticket) {
     somfy_tx_event_t evt;
     evt.type = type;
     evt.ticket = ticket;
     evt.at = this->now;
-    this->b.onTxEvent(evt);
+    return this->b.onTxEvent(evt);
   }
   // The radio starts the last job sent.
   void onAir() { this->event(tx_event_t::started, this->lastSent().ticket); }
@@ -1064,6 +1074,116 @@ static void test_restore_set_position_and_clear_tilt() {
   TEST_ASSERT_EQUAL_FLOAT(-1.0f, r.st().myTiltPos);
 }
 
+/*********************************************************************
+ * What people are told
+ ********************************************************************/
+static void assertIssues(const Rig &r, std::vector<std::string> expected) { TEST_ASSERT_TRUE(r.events.issues == expected); }
+static void test_a_lost_stop_is_an_issue() {
+  Rig dropped;
+  dropped.b.moveToTarget(40, -1, dropped.now);
+  dropped.onAir();
+  dropped.run(4100);
+  assertIssues(dropped, {});
+  TEST_ASSERT_TRUE(dropped.event(tx_event_t::dropped, dropped.lastSent().ticket));
+  assertIssues(dropped, {ISSUE_STOP});
+  Rig refused;
+  refused.b.moveToTarget(40, -1, refused.now);
+  refused.onAir();
+  refused.run(3900);
+  refused.link.refuseNext = true;
+  refused.run(200);
+  assertIssues(refused, {ISSUE_STOP});
+}
+static void test_a_lost_favorite_is_an_issue() {
+  for(tx_event_t end : {tx_event_t::dropped, tx_event_t::aborted}) {
+    Rig r;
+    r.b.restore(30, 0, 70, -1);
+    r.b.setMyPosition(30, -1, r.now);
+    if(end == tx_event_t::aborted) r.onAir();
+    TEST_ASSERT_TRUE(r.event(end, r.lastSent().ticket));
+    assertIssues(r, {ISSUE_FAVORITE});
+  }
+  Rig refused;
+  refused.b.restore(30, 0, 70, -1);
+  refused.link.refuseNext = true;
+  TEST_ASSERT_FALSE(refused.b.setMyPosition(30, -1, refused.now));
+  assertIssues(refused, {ISSUE_FAVORITE});
+}
+// Such as a rolling code that can't be read, which the radio knows nothing of.
+static void test_a_refused_stop_or_favorite_gives_the_reason() {
+  Rig stop;
+  stop.b.moveToTarget(40, -1, stop.now);
+  stop.onAir();
+  stop.run(3900);
+  stop.link.refuseNext = true;
+  stop.link.refuseWhy = "Why";
+  stop.run(200);
+  assertIssues(stop, {ISSUE_STOP});
+  TEST_ASSERT_EQUAL_STRING("Why", stop.events.cause.why);
+  TEST_ASSERT_TRUE(stop.events.cause.severity == issue_severity_t::error);
+  Rig favorite;
+  favorite.b.restore(30, 0, 70, -1);
+  favorite.link.refuseNext = true;
+  favorite.link.refuseWhy = "Why";
+  TEST_ASSERT_FALSE(favorite.b.setMyPosition(30, -1, favorite.now));
+  assertIssues(favorite, {ISSUE_FAVORITE});
+  TEST_ASSERT_EQUAL_STRING("Why", favorite.events.cause.why);
+  TEST_ASSERT_TRUE(favorite.events.cause.severity == issue_severity_t::error);
+}
+static void test_a_refused_command_is_one_issue() {
+  Rig command;
+  command.link.refuseNext = true;
+  command.link.refuseWhy = "Why";
+  TEST_ASSERT_FALSE(command.b.sendCommand(somfy_commands::Down, 1, 0, command.now));
+  assertIssues(command, {ISSUE_NOT_SENT});
+  TEST_ASSERT_EQUAL_STRING("Why", command.events.cause.why);
+  Rig move;
+  move.link.refuseNext = true;
+  TEST_ASSERT_FALSE(move.b.moveToTarget(40, -1, move.now));
+  assertIssues(move, {ISSUE_NOT_SENT});
+  Rig tilt;
+  tilt.settings.tiltType = tilt_types::tiltonly;
+  tilt.link.refuseNext = true;
+  TEST_ASSERT_FALSE(tilt.b.moveToTiltTarget(40, tilt.now));
+  assertIssues(tilt, {ISSUE_NOT_SENT});
+  // The move there is refused, so there is no long press to lose.
+  Rig favorite;
+  favorite.link.refuseNext = true;
+  TEST_ASSERT_FALSE(favorite.b.setMyPosition(30, -1, favorite.now));
+  assertIssues(favorite, {ISSUE_NOT_SENT});
+}
+// The caller reports it then, with the name of the shade or its group.
+static void test_a_dropped_move_is_left_to_the_caller() {
+  Rig r;
+  r.b.moveToTarget(40, -1, r.now);
+  TEST_ASSERT_FALSE(r.event(tx_event_t::dropped, r.lastSent().ticket));
+  assertIssues(r, {});
+}
+// A group's stop has the group's ticket, and the shade never sent it.
+static void test_a_lost_stop_of_a_group_is_the_shades_issue() {
+  Rig r;
+  r.b.moveToTarget(100, -1, r.now);
+  r.onAir();
+  r.run(3000);
+  r.b.onGroupCommand(somfy_commands::My, 1, 77, r.now);
+  TEST_ASSERT_TRUE(r.event(tx_event_t::dropped, 77));
+  assertIssues(r, {ISSUE_STOP});
+  // Nothing was lost on a shade that stood still.
+  Rig still;
+  still.b.onGroupCommand(somfy_commands::My, 1, 77, still.now);
+  TEST_ASSERT_FALSE(still.event(tx_event_t::dropped, 77));
+  assertIssues(still, {});
+}
+static void test_a_move_that_went_out_is_no_issue() {
+  Rig r;
+  r.b.moveToTarget(40, -1, r.now);
+  r.onAir();
+  r.run(4100);
+  r.onAir();
+  r.run(1000);
+  assertIssues(r, {});
+}
+
 int main(int argc, char **argv) {
   UNITY_BEGIN();
   RUN_TEST(test_down_waits_for_the_radio_then_travels);
@@ -1132,5 +1252,12 @@ int main(int argc, char **argv) {
   RUN_TEST(test_garage_my_toggles_open_and_shut);
   RUN_TEST(test_travel_across_the_millis_wrap);
   RUN_TEST(test_restore_set_position_and_clear_tilt);
+  RUN_TEST(test_a_lost_stop_is_an_issue);
+  RUN_TEST(test_a_lost_favorite_is_an_issue);
+  RUN_TEST(test_a_refused_stop_or_favorite_gives_the_reason);
+  RUN_TEST(test_a_refused_command_is_one_issue);
+  RUN_TEST(test_a_dropped_move_is_left_to_the_caller);
+  RUN_TEST(test_a_lost_stop_of_a_group_is_the_shades_issue);
+  RUN_TEST(test_a_move_that_went_out_is_no_issue);
   return UNITY_END();
 }

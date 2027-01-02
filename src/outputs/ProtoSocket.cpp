@@ -24,6 +24,7 @@
 #include "../entryPoints/Web.h"
 #include "HttpAccess.h"
 #include "PinOffer.h"
+#include "IssueReport.h"
 #if HAS_ETHERNET
 #include <ETH.h>
 #endif
@@ -124,6 +125,13 @@ static void writeEthernet(ProtoWriter &w) {
   (void)w;
 #endif
 }
+static void writeHealth(ProtoWriter &w, const device_health_t &health) {
+  w.add(proto_field_t::radioHealth, health.radio);
+  w.add(proto_field_t::lastIssue, (const char *)health.issue);
+  w.add(proto_field_t::issueSeverity, health.severity);
+  w.add(proto_field_t::issueAge, health.issueAge);
+  w.add(proto_field_t::issueTime, health.issueTime);
+}
 class LiveSource : public SyncSource {
   public:
     bool room(uint8_t slot, room_snapshot_t &out) override {
@@ -150,6 +158,9 @@ class LiveSource : public SyncSource {
       writeMemory(w);
       if(net.connType == conn_types_t::ethernet) writeEthernet(w);
       else writeWifi(w);
+      device_health_t health;
+      readHealth(health);
+      writeHealth(w, health);
     }
 };
 
@@ -444,6 +455,11 @@ void ProtoSocket::end() { ws.closeAll(1001, "Restarting"); }
 bool ProtoSocket::hasClients() const {
   for(const proto_slot_t &s : slots)
     if(s.clientId.load()) return true;
+  return false;
+}
+bool ProtoSocket::hasSynced() const {
+  for(const proto_slot_t &s : slots)
+    if(slotSynced(s)) return true;
   return false;
 }
 bool ProtoSocket::sending() const { return onLoopTask() && this->hasClients(); }
@@ -767,6 +783,12 @@ void ProtoSocket::radioState(bool enabled, bool ready, const char *error) {
   w.add(proto_field_t::enabled, enabled);
   w.add(proto_field_t::radioInit, ready);
   w.add(proto_field_t::radioError, error);
+  sendEvent();
+}
+void ProtoSocket::health(const device_health_t &health) {
+  if(!this->sending()) return;
+  ProtoWriter w(beginEvent(proto_type_t::health));
+  writeHealth(w, health);
   sendEvent();
 }
 // The client that saved the security settings, closed once its reply has

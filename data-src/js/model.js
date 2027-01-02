@@ -39,6 +39,7 @@ class ProtoModel {
         if (d.status) {
             this.putStatus(d.status, ProtoModel.FIELDS.memory);
             this.putStatus(d.status, this.header.connType === 'Ethernet' ? ProtoModel.FIELDS.ethernet : ProtoModel.FIELDS.wifi);
+            this.putStatus(d.status, ProtoModel.FIELDS.health);
         }
     }
     endSync() {
@@ -72,6 +73,7 @@ class ProtoModel {
             case 'memory': this.putStatus(d, ProtoModel.FIELDS.memory); return true;
             case 'wifi': this.putStatus(d, ProtoModel.FIELDS.wifi); return true;
             case 'ethernet': this.putStatus(d, ProtoModel.FIELDS.ethernet); return true;
+            case 'health': this.putStatus(d, ProtoModel.FIELDS.health); return true;
             default: return false;
         }
     }
@@ -151,7 +153,8 @@ ProtoModel.FIELDS = {
         'flipCommands', 'flags', 'repeats', 'sortOrder', 'linkedShades'],
     memory: ['freeHeap', 'maxHeap', 'minHeap', 'totalHeap', 'uptime', 'loopRate', 'loopMaxUs'],
     wifi: ['ssid', 'strength', 'channel'],
-    ethernet: ['connected', 'speed', 'fullDuplex']
+    ethernet: ['connected', 'speed', 'fullDuplex'],
+    health: ['radioHealth', 'lastIssue', 'issueAge', 'issueSeverity', 'issueTime']
 };
 ProtoModel.FIELDS.shade = ProtoModel.FIELDS.shadeState.concat(['roomId', 'name', 'remoteAddress', 'upTime', 'downTime',
     'tiltTime', 'stepSize', 'paired', 'tiltType', 'shadeType', 'bitLength', 'proto', 'flipCommands', 'flipPosition',

@@ -224,3 +224,23 @@ test('the second frame must come within the window', () => {
     const frame = { address: 1234, valid: true };
     assert.equal(link.offer(frame, 1000 + LinkFrames.LINK_WINDOW_MS + 100), frame);
 });
+
+test('the health says how long ago the last issue was', () => {
+    const at = (age, ms) => ProtoViews.health({ radioHealth: 'not healthy', lastIssue: 'Gone', issueSeverity: 'warning', issueAge: age, issueTime: 1800000000 }, ms);
+    assert.deepEqual(at(0, 0), { radio: 'Not healthy', healthy: false, issue: 'Gone', severity: 'warning', ago: 'just now', time: 1800000000 });
+    assert.equal(at(30, 30000).ago, '1 min ago');
+    assert.equal(at(3599, 0).ago, '59 min ago');
+    assert.equal(at(7200, 0).ago, '2 h ago');
+    assert.equal(at(86400, 0).ago, '1 day ago');
+    assert.equal(at(3 * 86400, 0).ago, '3 days ago');
+});
+
+test('without an issue the health says so, and a disabled radio is no problem', () => {
+    assert.deepEqual(ProtoViews.health({ radioHealth: 'healthy', lastIssue: '', issueAge: 0 }, 99999),
+        { radio: 'Healthy', healthy: true, issue: 'None', severity: '', ago: '', time: 0 });
+    assert.equal(ProtoViews.health({ radioHealth: 'disabled', lastIssue: '', issueAge: 0 }, 0).healthy, true);
+});
+
+test('firmware without the health shows none', () => {
+    assert.equal(ProtoViews.health({ freeHeap: 1 }, 0), null);
+});

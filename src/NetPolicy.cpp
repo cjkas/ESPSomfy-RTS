@@ -25,3 +25,11 @@ conn_types_t preferredConn(conn_types_t configured, bool hasSsid, bool hasEthern
 bool offlineCounts(conn_types_t preferred, bool ethFailed) {
   return preferred != conn_types_t::ap || ethFailed;
 }
+conn_types_t LinkWatch::lost(conn_types_t now, uint32_t ms) {
+  if(this->expected && ms - this->expectedAt >= LINK_DROP_GRACE_MS) this->expected = false;
+  if(now == conn_types_t::unset && this->expected) return conn_types_t::unset;
+  const conn_types_t before = this->up;
+  this->up = now;
+  if(now == before) return conn_types_t::unset;
+  return now == conn_types_t::unset || before == conn_types_t::ethernet ? before : conn_types_t::unset;
+}

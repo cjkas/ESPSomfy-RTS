@@ -9,6 +9,7 @@
 #include "Somfy.h"
 #include "LoopQueue.h"
 #include "ESPNetwork.h"
+#include "IssueReport.h"
 #include "Utils.h"
 
 static const char *TAG = "MQTT";
@@ -39,6 +40,10 @@ void MqttConnection::reset() {
   this->disconnect();
   this->lastConnect = 0;
   this->connect();
+}
+void MqttConnection::settingsChange() {
+  this->disconnect();
+  this->failed = false;
 }
 bool MqttConnection::loop() {
   if(settings.MQTT.enabled && !rebootDelay.reboot && !this->suspended && !mqttClient.connected()) {
@@ -87,16 +92,20 @@ bool MqttConnection::connect() {
         this->publish("firmware", settings.fwVersion.name, true);
         this->publish("serverId", settings.serverId, true);
         this->publish("mac", net.mac.c_str());
+        publishHealth();
         somfy.publish();
         for(const char *topic : MQTT_COMMAND_TOPICS) this->subscribe(topic);
         mqttClient.setCallback(MqttConnection::receive);
         ESP_LOGI(TAG, "MQTT Startup Completed");
         resetTaskWdt();
         this->lastConnect = millis();
+        this->failed = false;
         return true;
       }
       else {
         ESP_LOGE(TAG, "MQTT Connection failed for: %d", mqttClient.state());
+        if(!this->failed) reportIssue(issue_severity_t::error, "No connection to the MQTT broker (error %d): check its settings", mqttClient.state());
+        this->failed = true;
         this->lastConnect = millis();
         return false;
       }
@@ -146,8 +155,7 @@ bool MqttConnection::publish(const char *topic, const char *payload, bool retain
     else
       strlcpy(top, topic, sizeof(top));
     resetTaskWdt(); // Make sure we do not reboot here.
-    mqttClient.publish(top, payload, retain);
-    return true;
+    return mqttClient.publish(top, payload, retain);
   }
   return false;
 }

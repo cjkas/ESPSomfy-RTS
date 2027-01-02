@@ -10,6 +10,7 @@
 #include "Utils.h"
 #include "SSDP.h"
 #include "MqttConnection.h"
+#include "IssueReport.h"
 
 static const char *TAG = "Network";
 
@@ -43,7 +44,10 @@ static void clientScanLoop(ESPNetwork &net) {
   if(!_clientScanWanted || _apScanning || net.connecting()) return;
   _clientScanWanted = false;
   // As /scanaps does: the soft AP's connection attempts would get in its way.
-  if(net.softAPOpened) WiFi.disconnect(false);
+  if(net.softAPOpened) {
+    net.linkWatch.expectDrop(millis());
+    WiFi.disconnect(false);
+  }
   if(WiFi.scanNetworks(true, true) == WIFI_SCAN_RUNNING) _clientScanning = true;
   else {
     ESP_LOGW(TAG, "WiFi scan didn't start");
@@ -97,12 +101,14 @@ void ESPNetwork::loop() {
   //    c. SoftAP: This condition retains the Soft AP because no other connection method is available.
   // Before all of that, on every pass:
   //   - set up a connection the event task reported (PendingConnect);
+  //   - report a connection that was lost (LinkWatch);
   //   - close the soft AP once WiFi is up and no one is on it;
   //   - serve the client scan;
   //   - restart if offline too long (restartIfOffline), as the connection
   //     steps return early while connecting.
   const conn_types_t up = this->pendingConnect.take();
   if(up != conn_types_t::unset) this->setConnected(up);
+  this->reportLostLink();
   this->closeSoftAPIfIdle();
   clientScanLoop(*this);
   conn_types_t ctype = this->preferredConnType();
@@ -191,6 +197,19 @@ static bool staAssociated() {
   wifi_ap_record_t ap;
   return esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
 }
+void ESPNetwork::reportLostLink() {
+  conn_types_t now = this->connected() ? this->connType : conn_types_t::unset;
+#if HAS_ETHERNET
+  // WiFi going down as Ethernet takes over also clears connType, until
+  // connectWired() sets it again.
+  if(now == conn_types_t::unset && ETH.linkUp()) now = conn_types_t::ethernet;
+#endif
+  const conn_types_t lost = this->linkWatch.lost(now, millis());
+  if(lost == conn_types_t::unset) return;
+  const char *name = lost == conn_types_t::ethernet ? "Ethernet" : "WiFi";
+  ESP_LOGW(TAG, "The %s connection was lost", name);
+  reportIssue(issue_severity_t::warning, "The %s connection was lost", name);
+}
 // The last resort when the network code can't get back on its own: the task
 // watchdog never fires, as loop() keeps running, so nothing else would bring
 // the device back (#139).  An updated firmware that is restarted here before
@@ -207,6 +226,7 @@ void ESPNetwork::restartIfOffline(conn_types_t ctype) {
   if(!this->offlineWatch.due(online, offlineCounts(ctype, this->ethFailed), this->softAPHasClient(), now,
     OFFLINE_RESTART_MS, OFFLINE_RESTART_AP_CLIENT_MS) || rebootDelay.reboot) return;
   ESP_LOGE(TAG, "Offline for %us, restarting", (unsigned)((now - this->offlineWatch.offlineSince) / 1000));
+  noteOfflineRestart();
   rebootDelay.reboot = true;
   rebootDelay.rebootTime = now + 1000;
 }
@@ -214,6 +234,7 @@ bool ESPNetwork::changeAP(const uint8_t *bssid, const int32_t channel) {
   resetTaskWdt(); // Make sure we do not reboot here.
   if(SSDP.isStarted) SSDP.end();
   mqtt.disconnect();
+  this->linkWatch.expectDrop(millis());
   WiFi.disconnect(false, true);
   this->connType = conn_types_t::unset;
   this->_connecting = true;
@@ -422,6 +443,7 @@ bool ESPNetwork::connectWired() {
       begun = ETH.begin(phyType, settings.Ethernet.phyAddress, settings.Ethernet.MDCPin, settings.Ethernet.MDIOPin, settings.Ethernet.PWRPin, clkMode);
     if(!begun) {
       ESP_LOGE(TAG, "Ethernet Begin failed");
+      reportIssue(issue_severity_t::error, "The Ethernet didn't start: check its settings");
       this->ethStarted = false;
       // Not tried again this boot, see preferredConn().  Not connecting
       // either, or connectWiFi() below would return before WiFi.begin.

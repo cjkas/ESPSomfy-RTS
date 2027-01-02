@@ -12,6 +12,7 @@ void setUp() {
     s.loopId = 0;
     s.cur = sync_cursor_t();
     s.awaitingNext = false;
+    s.synced = false;
     s.sentAt = 0;
   }
 }
@@ -88,6 +89,31 @@ static void test_next_after_the_sync_has_ended_does_nothing() {
   a.wants.fetch_or(WANTS_NEXT);
   TEST_ASSERT_EQUAL(sync_step_t::none, nextSyncStep(a, 200));
 }
+static void test_a_client_is_synced_after_its_last_frame() {
+  proto_slot_t &slot = connect(1);
+  TEST_ASSERT_FALSE(slotSynced(slot));
+  nextSyncStep(slot, 0);
+  sendSome(slot, 0);
+  TEST_ASSERT_FALSE(slotSynced(slot));
+  sendAll(slot, 1);
+  TEST_ASSERT_TRUE(slotSynced(slot));
+  // It still is while it gets another one.
+  slot.wants.fetch_or(WANTS_SYNC_AGAIN);
+  nextSyncStep(slot, 2);
+  sendSome(slot, 2);
+  TEST_ASSERT_TRUE(slotSynced(slot));
+}
+static void test_the_next_client_in_the_slot_is_not_synced_yet() {
+  proto_slot_t &slot = connect(1);
+  nextSyncStep(slot, 0);
+  sendAll(slot, 0);
+  freeSlot(slot);
+  TEST_ASSERT_FALSE(slotSynced(slot));
+  connect(2);
+  TEST_ASSERT_FALSE(slotSynced(slot));
+  nextSyncStep(slot, 1);
+  TEST_ASSERT_FALSE(slotSynced(slot));
+}
 static void test_a_sync_again_starts_over_without_the_schema() {
   proto_slot_t &a = connect(1);
   nextSyncStep(a, 0);
@@ -161,6 +187,8 @@ int main(int argc, char **argv) {
   RUN_TEST(test_a_new_client_gets_the_schema_unless_it_has_it);
   RUN_TEST(test_the_next_frame_waits_for_next);
   RUN_TEST(test_next_after_the_sync_has_ended_does_nothing);
+  RUN_TEST(test_a_client_is_synced_after_its_last_frame);
+  RUN_TEST(test_the_next_client_in_the_slot_is_not_synced_yet);
   RUN_TEST(test_a_sync_again_starts_over_without_the_schema);
   RUN_TEST(test_no_next_for_30s_closes_the_client_once);
   RUN_TEST(test_a_finished_sync_never_times_out);

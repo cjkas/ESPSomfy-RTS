@@ -34,6 +34,15 @@ A My that stops a moving shade, at a position or from the user, while the radio 
 **Radio fault**
 Why the radio can't be used: it doesn't answer, lost its settings, won't transmit, and so on. While there is one, jobs are refused, so they use up no rolling codes. There are two exceptions: a generic radio that only doesn't receive still sends, and a *waiting stop* is queued. Most faults are *recoverable*: the radio task sets the radio up again every 30 seconds, and sooner after a refused or dropped command, or when it stopped transmitting during a job. Such a job ends as *aborted* and isn't sent again: the motor may have heard its first frames.
 
+The radio task also checks a radio that works once a minute while it has nothing to send, so a fault shows before the next command.
+
+**Radio health**
+What people are told about the radio: *healthy*, *not healthy* while it has a radio fault, or *disabled*. A radio that only doesn't receive is not healthy, even where it still sends.
+
+**Last issue**
+The latest thing that went wrong in any part of the device, as a text for people. Only what the user can act on, or what explains why a shade didn't do what was asked; the rest goes to the log. It stays after the trouble is over. The five latest issues wait in a buffer until MQTT and the sockets have them, and one of them coming back within ten minutes is not a new one. Its severity, error or warning, is the level it is logged at.
+_Avoid_: error (a refused request), fault (the radio's)
+
 **Rolling code**
 The per-remote counter in every Somfy frame. A motor ignores any frame whose code is not newer than the last one it accepted, so a remote's frames must go on air in the order their codes were assigned.
 

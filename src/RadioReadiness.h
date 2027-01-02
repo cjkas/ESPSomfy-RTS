@@ -68,6 +68,23 @@ bool radioSends(bool integratedRadio, radio_fault_t fault);
 // when it won't be.  sinceLast is the time since the last try.
 uint32_t radioRecoveryWait(radio_fault_t fault, bool asked, uint32_t sinceLast);
 
+// How often a radio that works is checked while it has nothing to send, so a
+// fault shows before the next command.
+#define RADIO_CHECK_MS 60000
+// How long until that check, 0 for now and RADIO_RECOVERY_NEVER for a radio
+// that is disabled, or has a fault, which the recovery sees to.  sinceLast is
+// the time since the radio was last found working.
+uint32_t radioCheckWait(bool enabled, radio_fault_t fault, uint32_t sinceLast);
+// What the check finds on a radio that should be receiving, from its registers
+// (radioSetupFault()) and CC1101_MARCSTATE.
+radio_fault_t radioIdleFault(radio_fault_t setupFault, uint8_t marcstate);
+// The check: one bad read must not stop a healthy radio, so it takes two.
+// check() reads the radio and returns radioIdleFault().
+template<class Check>
+radio_fault_t radioCheckIdle(Check check) {
+  return check() == radio_fault_t::none ? radio_fault_t::none : check();
+}
+
 // Sets a radio up again and returns the fault it is left with.  before is the
 // one it had.  setup() writes the settings and starts receiving, transmit()
 // has the radio transmit and receive() goes back from that; each returns what
@@ -123,6 +140,8 @@ bool radioJobComplete(bool allSent, radio_fault_t sentFault);
 
 // CC1101_MARCSTATE value while receiving.
 #define RADIO_MARCSTATE_RX 0x0D
+// The two states after it, which end a reception, are receive as well.
+#define RADIO_MARCSTATE_RX_LAST 0x0F
 // CC1101_MARCSTATE value while transmitting.
 #define RADIO_MARCSTATE_TX 0x13
 // How long the radio may take to get there from idle.  It calibrates on the

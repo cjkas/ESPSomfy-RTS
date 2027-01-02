@@ -39,6 +39,7 @@ sync_step_t nextSyncStep(proto_slot_t &slot, uint32_t now) {
     slot.loopId = id;
     slot.cur = sync_cursor_t();
     slot.awaitingNext = false;
+    slot.synced = false;
   }
   if(!id) return sync_step_t::none;
   const uint32_t wants = takeWants(slot, id);
@@ -58,5 +59,10 @@ sync_step_t nextSyncStep(proto_slot_t &slot, uint32_t now) {
 }
 void syncFrameSent(proto_slot_t &slot, uint32_t now) {
   slot.awaitingNext = slot.cur.active();
+  if(!slot.awaitingNext) slot.synced = true;
   slot.sentAt = now;
+}
+bool slotSynced(const proto_slot_t &slot) {
+  const uint32_t id = slot.clientId.load();
+  return id != 0 && id == slot.loopId && slot.synced;
 }
