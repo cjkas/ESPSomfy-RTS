@@ -122,10 +122,12 @@ bool SomfyShade::moveToMyPosition() { return this->behaviour.moveToMyPosition(mi
 void SomfyShade::setPosition(float pos, float tilt) { this->behaviour.setPosition(pos, tilt); }
 send_result_t SomfyShade::send(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint16_t delayMs, bool priority, uint16_t stopWaitMs) {
   const send_result_t result = SomfyRemote::sendCommandAfter(cmd, repeat, stepSize, delayMs, priority, true, stopWaitMs);
-  if(!result) reportShadeIssue(this->name, ISSUE_NOT_SENT, result.why);
+  if(!result) reportShadeIssue(this->name, ISSUE_NOT_SENT, result.why, result.severity);
   return result;
 }
-void SomfyShade::onIssue(const char *what) { reportShadeIssue(this->name, what, somfy.transceiver.refusalText()); }
+void SomfyShade::onIssue(const char *what, const send_result_t &cause) {
+  reportShadeIssue(this->name, what, cause.why ? cause.why : somfy.transceiver.refusalText(), cause.severity);
+}
 void SomfyShade::onSaveWanted() { somfy.isDirty = true; }
 void SomfyShade::onSensorFlags() { somfy.updateGroupFlags(); }
 bool SomfyShade::save() {

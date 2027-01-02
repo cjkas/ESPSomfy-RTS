@@ -50,8 +50,9 @@ static void entityDevice(const device_disco_t &device, JsonObject obj, char *top
   obj["payload_not_available"] = "offline";
 }
 void shadeDisco(const shade_disco_t &shade, JsonObject obj, char *topic, size_t len) {
-  snprintf(topic, len, "%s/shades/%d", shade.rootTopic, shade.shadeId);
-  obj["~"] = topic;
+  char name[16];
+  snprintf(name, sizeof(name), "shades/%d", shade.shadeId);
+  obj["~"] = deviceTopic(shade, name, topic, len);
   entityDevice(shade, obj, topic, len);
   obj["name"] = shade.name;
   snprintf(topic, len, "mqtt_%s_shade%d", shade.serverId, shade.shadeId);

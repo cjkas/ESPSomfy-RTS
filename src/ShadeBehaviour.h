@@ -1,6 +1,7 @@
 #ifndef SHADE_BEHAVIOUR_H
 #define SHADE_BEHAVIOUR_H
 #include <Arduino.h>
+#include "DeviceHealth.h"
 #include "SomfyFrame.h"
 #include "ShadeSettings.h"
 #include "ShadeMotion.h"
@@ -17,6 +18,7 @@ struct send_result_t {
   bool sent = false;
   uint32_t ticket = 0;
   const char *why = nullptr;  // Why it wasn't sent, for people.
+  issue_severity_t severity = issue_severity_t::warning;  // Of not being sent.
   explicit operator bool() const { return this->sent; }
 };
 
@@ -42,8 +44,9 @@ class ShadeEvents {
     // A sensor, sun flag or flag frame arrived, so the groups work their
     // flags out again.
     virtual void onSensorFlags() = 0;
-    // The radio kept the motor from doing what it should, for people.
-    virtual void onIssue(const char *what) = 0;
+    // The motor didn't do what it should, for people.  cause is what sending
+    // came to when it was refused, and has no reason when the radio dropped it.
+    virtual void onIssue(const char *what, const send_result_t &cause) = 0;
 };
 
 // What onIssue() says happened, after the shade's name.

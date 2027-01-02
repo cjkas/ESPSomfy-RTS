@@ -910,10 +910,13 @@ uint32_t Transceiver::checkWait() {
   const uint32_t last = this->_lastCheck;
   return radioCheckWait(this->config.enabled, this->fault(), millis() - last);
 }
-void Transceiver::checkIdle() {
+// jobInMs is how long until a delayed job is due.
+void Transceiver::checkIdle(uint32_t jobInMs) {
   // Reading the registers doesn't end a reception, but setting the radio up
-  // again would, so leave a frame the time to arrive.
-  waitForRxIdle();
+  // again would, so leave a frame the time to arrive.  A job goes first, a stop
+  // above all: the check is still due after it.
+  for(uint32_t waited = 0; rxInProgress() && waited < TX_RX_IDLE_WAIT; waited += 5)
+    if(waited >= jobInMs || ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5)) != 0) return;
   RadioLock lock;
   // A save may have set the radio up while this waited.
   if(this->checkWait() != 0) return;
@@ -1172,7 +1175,7 @@ void Transceiver::txTask(void *arg) {
       // Or to see whether one that should work still does.
       const uint32_t checkMs = trans->checkWait();
       if(checkMs == 0) {
-        trans->checkIdle();
+        trans->checkIdle(waitMs);
         continue;
       }
       if(checkMs < waitMs) waitMs = checkMs;

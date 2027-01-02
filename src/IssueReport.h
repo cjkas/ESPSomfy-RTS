@@ -11,13 +11,15 @@
 // replaces the last issue, so leave out what is only worth a log line.  Safe
 // from any task, not from an ISR.  The severity is the level it is logged at.
 void reportIssue(issue_severity_t severity, const char *format, ...) __attribute__((format(printf, 2, 3)));
-// A warning: the device goes on, only this command was lost.
-void reportShadeIssue(const char *name, const char *what, const char *why);
+// A warning unless the device itself is at fault: only this command was lost.
+void reportShadeIssue(const char *name, const char *what, const char *why, issue_severity_t severity = issue_severity_t::warning);
+// Why the radio has just not taken a command.
+const char *notTakenText();
 // What became of a shade's or group's command on the radio, when it wasn't
 // sent in full.  loop() only.
 void reportTxIssue(const char *name, const somfy_tx_event_t &evt);
 // Reported by loop(): the heap's failed allocation callback can't.
-void reportAllocFailed(uint32_t size);
+void reportAllocFailed();
 // Reports why the device restarted, when that was a failure.  From setup().
 void reportRestartCause();
 // Has reportRestartCause() say so after the restart.

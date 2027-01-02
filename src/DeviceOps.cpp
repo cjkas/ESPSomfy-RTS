@@ -182,6 +182,7 @@ static void runSave(const proto_reply_to_t &to, settings_save_t *save) {
     case settings_section_t::mqtt:
       // loop() connects again with the new settings.
       mqtt.disconnect();
+      mqtt.failed = false; // So that these not working is an issue again.
       settings.MQTT.fromJSON(req);
       settings.MQTT.save();
       break;

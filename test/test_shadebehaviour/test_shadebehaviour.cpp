@@ -33,6 +33,7 @@ struct FakeLink : MotorLink {
   uint16_t rollingCode = 100;
   uint32_t nextTicket = 1;
   bool refuseNext = false;
+  const char *refuseWhy = nullptr;
   uint32_t refuseFrom = 0;  // Refuses from this ticket on, 0 for never.
   bool gpio = false;
   FakeLink(somfy_frame_t &lastFrame, const RemoteSettings &remote) : lastFrame(lastFrame), remote(remote) {}
@@ -41,6 +42,8 @@ struct FakeLink : MotorLink {
     if(this->refuseFrom != 0 && this->nextTicket >= this->refuseFrom) return result;
     if(this->refuseNext) {
       this->refuseNext = false;
+      result.why = this->refuseWhy;
+      if(this->refuseWhy) result.severity = issue_severity_t::error;
       return result;
     }
     somfy_frame_t frame = this->lastFrame;
@@ -79,7 +82,11 @@ struct FakeEvents : ShadeEvents {
   void onCommand(somfy_commands cmd, const char *source, uint32_t) override { this->commands.push_back({cmd, source}); }
   void onSaveWanted() override { this->saves++; }
   void onSensorFlags() override { this->sensorFlags++; }
-  void onIssue(const char *what) override { this->issues.push_back(what); }
+  send_result_t cause;  // Of the last issue.
+  void onIssue(const char *what, const send_result_t &cause) override {
+    this->issues.push_back(what);
+    this->cause = cause;
+  }
 };
 
 // A shade with its settings, link and events, and a clock.
@@ -1101,6 +1108,27 @@ static void test_a_lost_favorite_is_an_issue() {
   TEST_ASSERT_FALSE(refused.b.setMyPosition(30, -1, refused.now));
   assertIssues(refused, {ISSUE_FAVORITE});
 }
+// Such as a rolling code that can't be read, which the radio knows nothing of.
+static void test_a_refused_stop_or_favorite_gives_the_reason() {
+  Rig stop;
+  stop.b.moveToTarget(40, -1, stop.now);
+  stop.onAir();
+  stop.run(3900);
+  stop.link.refuseNext = true;
+  stop.link.refuseWhy = "Why";
+  stop.run(200);
+  assertIssues(stop, {ISSUE_STOP});
+  TEST_ASSERT_EQUAL_STRING("Why", stop.events.cause.why);
+  TEST_ASSERT_TRUE(stop.events.cause.severity == issue_severity_t::error);
+  Rig favorite;
+  favorite.b.restore(30, 0, 70, -1);
+  favorite.link.refuseNext = true;
+  favorite.link.refuseWhy = "Why";
+  TEST_ASSERT_FALSE(favorite.b.setMyPosition(30, -1, favorite.now));
+  assertIssues(favorite, {ISSUE_FAVORITE});
+  TEST_ASSERT_EQUAL_STRING("Why", favorite.events.cause.why);
+  TEST_ASSERT_TRUE(favorite.events.cause.severity == issue_severity_t::error);
+}
 static void test_a_move_that_went_out_is_no_issue() {
   Rig r;
   r.b.moveToTarget(40, -1, r.now);
@@ -1181,6 +1209,7 @@ int main(int argc, char **argv) {
   RUN_TEST(test_restore_set_position_and_clear_tilt);
   RUN_TEST(test_a_lost_stop_is_an_issue);
   RUN_TEST(test_a_lost_favorite_is_an_issue);
+  RUN_TEST(test_a_refused_stop_or_favorite_gives_the_reason);
   RUN_TEST(test_a_move_that_went_out_is_no_issue);
   return UNITY_END();
 }

@@ -1,8 +1,16 @@
 #include "SomfyShadeOps.h"
 #include "Somfy.h"
 #include "ShadeChanges.h"
+#include "IssueReport.h"
 
 extern SomfyShadeController somfy;
+
+// The shade's and group's own sendCommand() reports a command that wasn't
+// sent.  Repeats and sensor commands don't go through it.
+static bool reported(bool sent, const char *name) {
+  if(!sent) reportShadeIssue(name, ISSUE_NOT_SENT, notTakenText());
+  return sent;
+}
 
 // ShadeRequests only calls these for a shade or group it has just found.
 bool SomfyShadeOps::findShade(uint8_t shadeId, shade_info_t &info) {
@@ -32,10 +40,13 @@ bool SomfyShadeOps::sendCommand(uint8_t shadeId, somfy_commands cmd, uint8_t rep
 }
 bool SomfyShadeOps::sendTiltCommand(uint8_t shadeId, somfy_commands cmd) { return somfy.getShadeById(shadeId)->sendTiltCommand(cmd); }
 bool SomfyShadeOps::isLastCommand(uint8_t shadeId, somfy_commands cmd) { return somfy.getShadeById(shadeId)->isLastCommand(cmd); }
-bool SomfyShadeOps::repeatFrame(uint8_t shadeId, uint8_t repeat) { return somfy.getShadeById(shadeId)->repeatFrame(repeat); }
+bool SomfyShadeOps::repeatFrame(uint8_t shadeId, uint8_t repeat) {
+  SomfyShade *shade = somfy.getShadeById(shadeId);
+  return reported(shade->repeatFrame(repeat), shade->name);
+}
 bool SomfyShadeOps::sendSensorCommand(uint8_t shadeId, int8_t windy, int8_t sunny, uint8_t repeat) {
   SomfyShade *shade = somfy.getShadeById(shadeId);
-  const bool sent = shade->sendSensorCommand(windy, sunny, repeat);
+  const bool sent = reported(shade->sendSensorCommand(windy, sunny, repeat), shade->name);
   shade->emitState();
   return sent;
 }
@@ -56,10 +67,13 @@ bool SomfyShadeOps::sendGroupCommand(uint8_t groupId, somfy_commands cmd, uint8_
   return somfy.getGroupById(groupId)->sendCommand(cmd, repeat, stepSize);
 }
 bool SomfyShadeOps::isLastGroupCommand(uint8_t groupId, somfy_commands cmd) { return somfy.getGroupById(groupId)->isLastCommand(cmd); }
-bool SomfyShadeOps::repeatGroupFrame(uint8_t groupId, uint8_t repeat) { return somfy.getGroupById(groupId)->repeatFrame(repeat); }
+bool SomfyShadeOps::repeatGroupFrame(uint8_t groupId, uint8_t repeat) {
+  SomfyGroup *group = somfy.getGroupById(groupId);
+  return reported(group->repeatFrame(repeat), group->name);
+}
 bool SomfyShadeOps::sendGroupSensorCommand(uint8_t groupId, int8_t windy, int8_t sunny, uint8_t repeat) {
   SomfyGroup *group = somfy.getGroupById(groupId);
-  const bool sent = group->sendSensorCommand(windy, sunny, repeat);
+  const bool sent = reported(group->sendSensorCommand(windy, sunny, repeat), group->name);
   group->emitState();
   return sent;
 }

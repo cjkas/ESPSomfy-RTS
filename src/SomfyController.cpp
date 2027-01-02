@@ -77,7 +77,7 @@ static void onAllocFailed(size_t size, uint32_t caps, const char *function) {
   esp_rom_printf("Alloc of %u bytes (caps 0x%" PRIx32 ") failed in %s: free %u, largest block %u, min free %u\n",
     (unsigned)size, caps, function ? function : "?", (unsigned)heap_caps_get_free_size(caps),
     (unsigned)heap_caps_get_largest_free_block(caps), (unsigned)heap_caps_get_minimum_free_size(caps));
-  reportAllocFailed(size);
+  reportAllocFailed();
 }
 
 void setup() {

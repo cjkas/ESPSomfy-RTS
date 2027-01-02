@@ -885,20 +885,20 @@ void ShadeBehaviour::onTxEvent(const somfy_tx_event_t &evt) {
   if(act.forgetMy && this->settingMyPos) {
     // The move itself goes on: the motor may have heard its first frames.
     ESP_LOGW(TAG, "[Shade %u] Move to the new favorite cut short, not storing it", this->shadeId);
-    this->events.onIssue(ISSUE_FAVORITE);
+    this->events.onIssue(ISSUE_FAVORITE, {});
     this->settingMyPos = false;
   }
   if(act.commitMy) this->commitMyPosition();
   if(act.restoreMy) {
     ESP_LOGW(TAG, "[Shade %u] Favorite not sent in full, keeping the previous one", this->shadeId);
-    this->events.onIssue(ISSUE_FAVORITE);
+    this->events.onIssue(ISSUE_FAVORITE, {});
     this->p_myPos(act.myOldPos);
     this->p_myTiltPos(act.myOldTiltPos);
     this->emitState();
   }
   if(act.runToLimit) {
     ESP_LOGW(TAG, "[Shade %u] Stop dropped by the radio, running on to the limit", this->shadeId);
-    this->events.onIssue(ISSUE_STOP);
+    this->events.onIssue(ISSUE_STOP, {});
     this->runToLimit(act.limitDir, act.limitTilt, act.limitSince);
     this->emitState();
   }
@@ -916,26 +916,28 @@ void ShadeBehaviour::tiltAfterStop(uint32_t now) {
 }
 bool ShadeBehaviour::sendStop(int8_t dir, bool tilt, uint32_t now) {
   // Stops jump the radio queue so the motor stops as close to the target as it can.
-  if(const send_result_t sent = this->transmit(somfy_commands::My, this->remote.repeats, 0, 0, true, now, this->stopWait({dir, tilt}))) {
+  const send_result_t sent = this->transmit(somfy_commands::My, this->remote.repeats, 0, 0, true, now, this->stopWait({dir, tilt}));
+  if(sent) {
     this->tx.stopSent(sent.ticket, now, dir, tilt);
     return true;
   }
   ESP_LOGW(TAG, "[Shade %u] Stop not sent, running on to the limit", this->shadeId);
-  this->events.onIssue(ISSUE_STOP);
+  this->events.onIssue(ISSUE_STOP, sent);
   this->runToLimit(dir, tilt, now);
   return false;
 }
 bool ShadeBehaviour::sendSetMy(uint16_t delayMs, float oldPos, float oldTiltPos, uint32_t now) {
   // The new favorite is already in myPos/myTiltPos.  It is committed once the
   // whole long press is on air, see processTxEvent.
-  if(const send_result_t sent = this->transmit(somfy_commands::My, SETMY_REPEATS, 0, delayMs, false, now)) {
+  const send_result_t sent = this->transmit(somfy_commands::My, SETMY_REPEATS, 0, delayMs, false, now);
+  if(sent) {
     this->tx.setMySent(sent.ticket, oldPos, oldTiltPos);
     // Without the radio (GPIO remotes) there is nothing to wait for.
     if(sent.ticket == 0) this->commitMyPosition();
     return true;
   }
   // The motor never learned it so keep the favorite it has.
-  this->events.onIssue(ISSUE_FAVORITE);
+  this->events.onIssue(ISSUE_FAVORITE, sent);
   this->p_myPos(oldPos);
   this->p_myTiltPos(oldTiltPos);
   return false;

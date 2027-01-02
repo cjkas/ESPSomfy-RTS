@@ -57,7 +57,7 @@ bool SomfyGroup::sendCommand(somfy_commands cmd, uint8_t repeat, uint8_t stepSiz
   // Leave the group and its shades alone if the radio didn't take the command.
   const send_result_t sent = this->sendCommandAfter(cmd, repeat, stepSize, 0);
   if(!sent) {
-    reportShadeIssue(this->name, ISSUE_NOT_SENT, sent.why);
+    reportShadeIssue(this->name, ISSUE_NOT_SENT, sent.why, sent.severity);
     return false;
   }
 

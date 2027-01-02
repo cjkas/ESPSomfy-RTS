@@ -111,7 +111,7 @@ class Transceiver {
     uint32_t recoveryWait();
     // The radio task's turn to check a radio that has nothing to send, and how
     // long until then.
-    void checkIdle();
+    void checkIdle(uint32_t jobInMs);
     uint32_t checkWait();
     bool mayTransmit() const;
     // Takes the radio out of TX.

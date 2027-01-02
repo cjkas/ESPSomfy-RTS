@@ -238,6 +238,15 @@ static void test_the_last_issue_is_plain_text() {
   TEST_ASSERT_EQUAL_STRING("somfy/lastIssueSeverity", d.doc["json_attributes_topic"]);
   TEST_ASSERT_EQUAL_STRING("{{ {'severity': value} | tojson }}", d.doc["json_attributes_template"]);
 }
+// The device then publishes and listens on shades/3/..., without a slash ahead.
+static void test_a_cover_without_a_root_topic() {
+  shade_disco_t s = shade();
+  s.rootTopic = "";
+  disco_t d;
+  build(s, d);
+  TEST_ASSERT_EQUAL_STRING("shades/3", d.doc["~"]);
+  TEST_ASSERT_EQUAL_STRING("status", d.doc["availability_topic"]);
+}
 static void test_health_topics_without_a_root_topic() {
   shade_disco_t device = shade();
   device.rootTopic = "";
@@ -265,6 +274,7 @@ int main(int argc, char **argv) {
   RUN_TEST(test_the_health_sensors_are_on_the_device);
   RUN_TEST(test_the_radio_sensor_has_every_state_as_an_option);
   RUN_TEST(test_the_last_issue_is_plain_text);
+  RUN_TEST(test_a_cover_without_a_root_topic);
   RUN_TEST(test_health_topics_without_a_root_topic);
   return UNITY_END();
 }

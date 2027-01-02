@@ -38,7 +38,7 @@ bool LoopQueue::submit(const loop_item_t &item, bool first) {
   QueueHandle_t q = static_cast<QueueHandle_t>(this->queue);
   if((first ? xQueueSendToFront(q, &item, 0) : xQueueSend(q, &item, 0)) != pdTRUE) {
     ESP_LOGE(TAG, "Loop queue full, dropping item");
-    reportIssue(issue_severity_t::error, "Too many commands at once: one was not run");
+    reportIssue(issue_severity_t::error, "Too many requests at once: one was not run");
     return false;
   }
   return true;

@@ -67,8 +67,9 @@ class ProtoViews {
     static health(status, ms) {
         if (!status.radioHealth) return null;
         const radio = status.radioHealth.charAt(0).toUpperCase() + status.radioHealth.slice(1);
-        if (!status.lastIssue) return { radio: radio, healthy: status.radioHealth !== 'not healthy', issue: 'None', severity: '', ago: '' };
-        return { radio: radio, healthy: status.radioHealth !== 'not healthy', issue: status.lastIssue,
+        const healthy = status.radioHealth !== 'not healthy';
+        if (!status.lastIssue) return { radio: radio, healthy: healthy, issue: 'None', severity: '', ago: '' };
+        return { radio: radio, healthy: healthy, issue: status.lastIssue,
             severity: status.issueSeverity,
             ago: ProtoViews.ago(status.issueAge + Math.floor(ms / 1000)) };
     }

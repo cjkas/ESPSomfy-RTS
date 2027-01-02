@@ -31,6 +31,7 @@ class ESPNetwork {
     uint32_t lastOfflineCheck = 0;
     void restartIfOffline(conn_types_t ctype);
     void closeSoftAPIfIdle();
+    void reportLostLink();
     unsigned long lastEmit = 0;
     unsigned long lastMDNS = 0;
     RssiBroadcast rssiBroadcast;
@@ -40,6 +41,7 @@ class ESPNetwork {
     unsigned long lastWifiScan = 0;
     // What the event task reported, for loop() to set up.
     PendingConnect pendingConnect;
+    LinkWatch linkWatch;
     bool ethStarted = false;
     // ETH.begin failed this boot, see preferredConn().
     bool ethFailed = false;

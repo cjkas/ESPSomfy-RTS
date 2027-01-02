@@ -75,6 +75,7 @@ send_result_t SomfyRemote::sendCommandAfter(somfy_commands cmd, uint8_t repeat, 
       ESP_LOGE(TAG, "CMD:%s ADDR:%d not sent, no rolling code",
           translateSomfyCommand(frame.cmd).c_str(), frame.remoteAddress);
       result.why = "Its rolling code couldn't be read";
+      result.severity = issue_severity_t::error;
       return result;
     }
     ESP_LOGD(TAG, "CMD:%s ADDR:%d RCODE:%d REPEAT:%d",
@@ -83,9 +84,7 @@ send_result_t SomfyRemote::sendCommandAfter(somfy_commands cmd, uint8_t repeat, 
     // Only simulate the command if it is actually going on air.
     result.ticket = somfy.sendFrame(frame, repeat, somfy.shadesHearing(frame.remoteAddress), delayMs, priority, stopWaitMs);
     if(result.ticket == 0) {
-      // No reason left: a full queue, or a fault that has just cleared.
-      const char *why = somfy.transceiver.refusalText();
-      result.why = why ? why : "The radio was busy";
+      result.why = notTakenText();
       return result;
     }
   }

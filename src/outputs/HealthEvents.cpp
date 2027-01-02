@@ -18,7 +18,7 @@ extern MqttConnection mqtt;
 // Any task reports, loop() reads.  Only held to copy or compare the text.
 static portMUX_TYPE issueLock = portMUX_INITIALIZER_UNLOCKED;
 static LastIssue lastIssue;
-static std::atomic<uint32_t> allocFailed{0};
+static std::atomic<bool> allocFailed{false};
 // Survives a restart, but not a power cut, which leaves it at random.
 #define OFFLINE_RESTART_MARK 0x0FF11E5Au
 static RTC_NOINIT_ATTR uint32_t offlineRestart;
@@ -40,16 +40,21 @@ void reportIssue(issue_severity_t severity, const char *format, ...) {
   va_end(args);
   report(severity, text);
 }
-void reportShadeIssue(const char *name, const char *what, const char *why) {
+void reportShadeIssue(const char *name, const char *what, const char *why, issue_severity_t severity) {
   char text[ISSUE_SIZE];
   shadeIssueText(text, sizeof(text), name, what, why);
-  report(issue_severity_t::warning, text);
+  report(severity, text);
+}
+const char *notTakenText() {
+  // No reason left: a full queue, or a fault that has just cleared.
+  const char *why = somfy.transceiver.refusalText();
+  return why ? why : "The radio was busy";
 }
 void reportTxIssue(const char *name, const somfy_tx_event_t &evt) {
   if(evt.type == tx_event_t::dropped) reportShadeIssue(name, ISSUE_NOT_SENT, somfy.transceiver.refusalText());
   else if(evt.type == tx_event_t::aborted) reportShadeIssue(name, ISSUE_CUT_SHORT, somfy.transceiver.refusalText());
 }
-void reportAllocFailed(uint32_t size) { allocFailed = size; }
+void reportAllocFailed() { allocFailed = true; }
 
 void noteOfflineRestart() { offlineRestart = OFFLINE_RESTART_MARK; }
 void reportRestartCause() {
@@ -60,6 +65,7 @@ void reportRestartCause() {
       if(offline) reportIssue(issue_severity_t::error, "Restarted after being offline for too long: check the network");
       break;
     case ESP_RST_PANIC:
+    case ESP_RST_CPU_LOCKUP:
       reportIssue(issue_severity_t::error, "Restarted after the firmware crashed");
       break;
     case ESP_RST_INT_WDT:
@@ -68,6 +74,7 @@ void reportRestartCause() {
       reportIssue(issue_severity_t::error, "Restarted because the firmware hung");
       break;
     case ESP_RST_BROWNOUT:
+    case ESP_RST_PWR_GLITCH:
       reportIssue(issue_severity_t::error, "Restarted after its supply voltage dropped: check the power supply");
       break;
     default:
@@ -114,19 +121,20 @@ void publishHealth() {
   }
 }
 void emitHealth() {
-  if(const uint32_t size = allocFailed.exchange(0)) reportIssue(issue_severity_t::error, "Out of memory: %lu bytes were not available", (unsigned long)size);
+  // Without the size, which would make each one a new issue.
+  if(allocFailed.exchange(false)) reportIssue(issue_severity_t::error, "Out of memory");
   static const char *sentRadio = nullptr;
   static uint32_t sentVersion = 0;
   portENTER_CRITICAL(&issueLock);
   const uint32_t version = lastIssue.version();
   portEXIT_CRITICAL(&issueLock);
   // radioHealthText() returns one of three literals, always the same ones.
-  const char *radio = radioHealth();
-  if(radio == sentRadio && version == sentVersion) return;
-  sentRadio = radio;
-  sentVersion = version;
+  if(radioHealth() == sentRadio && version == sentVersion) return;
   device_health_t health;
   readHealth(health);
+  // What is sent, not what was compared: the radio task may have changed it.
+  sentRadio = health.radio;
+  sentVersion = version;
   protoSocket.health(health);
   // While it isn't connected, publishHealth() sends it once it is.
   if(mqtt.connected()) publishState(health);
