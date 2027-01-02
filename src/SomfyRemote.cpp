@@ -1,6 +1,7 @@
 #include <Preferences.h>
 #include "esp_log.h"
 #include "Somfy.h"
+#include "IssueReport.h"
 #include "RollingCode.h"
 
 static const char *TAG = "Somfy";
@@ -73,6 +74,7 @@ send_result_t SomfyRemote::sendCommandAfter(somfy_commands cmd, uint8_t repeat, 
       // the remote out of step with the motor.
       ESP_LOGE(TAG, "CMD:%s ADDR:%d not sent, no rolling code",
           translateSomfyCommand(frame.cmd).c_str(), frame.remoteAddress);
+      result.why = "Its rolling code couldn't be read";
       return result;
     }
     ESP_LOGD(TAG, "CMD:%s ADDR:%d RCODE:%d REPEAT:%d",
@@ -80,7 +82,12 @@ send_result_t SomfyRemote::sendCommandAfter(somfy_commands cmd, uint8_t repeat, 
         frame.remoteAddress, frame.rollingCode, repeat);
     // Only simulate the command if it is actually going on air.
     result.ticket = somfy.sendFrame(frame, repeat, somfy.shadesHearing(frame.remoteAddress), delayMs, priority, stopWaitMs);
-    if(result.ticket == 0) return result;
+    if(result.ticket == 0) {
+      // No reason left: a full queue, or a fault that has just cleared.
+      const char *why = somfy.transceiver.refusalText();
+      result.why = why ? why : "The radio was busy";
+      return result;
+    }
   }
   result.sent = true;
   this->commitRollingCode(frame.rollingCode);
@@ -134,6 +141,7 @@ void SomfyRemote::commitRollingCode(uint16_t code) {
   Preferences pref;
   if(!pref.begin("ShadeCodes")) {
     ESP_LOGE(TAG, "commitRollingCode() pref.begin(ShadeCodes) FAILED");
+    reportIssue("A rolling code couldn't be saved: a motor may ignore commands after a restart");
   }
   pref.putUShort(this->m_remotePrefId, code);
   pref.end();

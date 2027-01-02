@@ -10,6 +10,7 @@
 #include "Utils.h"
 #include "SSDP.h"
 #include "MqttConnection.h"
+#include "IssueReport.h"
 
 static const char *TAG = "Network";
 
@@ -207,6 +208,7 @@ void ESPNetwork::restartIfOffline(conn_types_t ctype) {
   if(!this->offlineWatch.due(online, offlineCounts(ctype, this->ethFailed), this->softAPHasClient(), now,
     OFFLINE_RESTART_MS, OFFLINE_RESTART_AP_CLIENT_MS) || rebootDelay.reboot) return;
   ESP_LOGE(TAG, "Offline for %us, restarting", (unsigned)((now - this->offlineWatch.offlineSince) / 1000));
+  noteOfflineRestart();
   rebootDelay.reboot = true;
   rebootDelay.rebootTime = now + 1000;
 }
@@ -396,6 +398,7 @@ bool ESPNetwork::connectWired() {
   }
   if(this->connectAttempts > 0) {
     ESP_LOGW(TAG, "Ethernet Connection Lost... %d Reconnecting %s", this->connectAttempts, this->mac.c_str());
+    reportIssue("The Ethernet connection was lost");
   }
   else
     ESP_LOGI(TAG, "Connecting to Wired Ethernet");
@@ -422,6 +425,7 @@ bool ESPNetwork::connectWired() {
       begun = ETH.begin(phyType, settings.Ethernet.phyAddress, settings.Ethernet.MDCPin, settings.Ethernet.MDIOPin, settings.Ethernet.PWRPin, clkMode);
     if(!begun) {
       ESP_LOGE(TAG, "Ethernet Begin failed");
+      reportIssue("The Ethernet didn't start: check its settings");
       this->ethStarted = false;
       // Not tried again this boot, see preferredConn().  Not connecting
       // either, or connectWiFi() below would return before WiFi.begin.
@@ -518,6 +522,7 @@ bool ESPNetwork::connectWiFi(const uint8_t *bssid, const int32_t channel) {
     this->connType = conn_types_t::unset;
     if(this->connectAttempts > 0) {
       ESP_LOGW(TAG, "Connection Lost... %s CH:%d (%ddbm)", this->mac.c_str(), this->channel, this->strength);
+      reportIssue("The WiFi connection was lost");
     }
     else ESP_LOGI(TAG, "Connecting to AP");
     delay(100);

@@ -16,6 +16,7 @@
 struct send_result_t {
   bool sent = false;
   uint32_t ticket = 0;
+  const char *why = nullptr;  // Why it wasn't sent, for people.
   explicit operator bool() const { return this->sent; }
 };
 
@@ -41,7 +42,15 @@ class ShadeEvents {
     // A sensor, sun flag or flag frame arrived, so the groups work their
     // flags out again.
     virtual void onSensorFlags() = 0;
+    // The radio kept the motor from doing what it should, for people.
+    virtual void onIssue(const char *what) = 0;
 };
+
+// What onIssue() says happened, after the shade's name.
+#define ISSUE_NOT_SENT "command not sent"
+#define ISSUE_CUT_SHORT "command cut short, it may not have been heard"
+#define ISSUE_STOP "stop not sent, it runs on to its limit"
+#define ISSUE_FAVORITE "new favorite not stored"
 
 class ShadeBehaviour {
   public:

@@ -29,21 +29,30 @@ static const char *deviceClass(shade_types type) {
       return "shade";
   }
 }
+// A topic of the device, under its root topic when it has one.  Uses buff.
+static const char *deviceTopic(const device_disco_t &device, const char *name, char *buff, size_t len) {
+  if(device.rootTopic[0]) snprintf(buff, len, "%s/%s", device.rootTopic, name);
+  else snprintf(buff, len, "%s", name);
+  return buff;
+}
+// Puts the entity on the device and has it follow the device's status.
+static void entityDevice(const device_disco_t &device, JsonObject obj, char *topic, size_t len) {
+  JsonObject dobj = obj["device"].to<JsonObject>();
+  dobj["hw_version"] = device.fwVersion;
+  dobj["name"] = device.hostname;
+  dobj["mf"] = "cjkas";
+  JsonArray arrids = dobj["identifiers"].to<JsonArray>();
+  snprintf(topic, len, "mqtt_espsomfyrts_%s", device.serverId);
+  arrids.add(topic);
+  dobj["model"] = "ESPSomfy-RTS MQTT";
+  obj["availability_topic"] = deviceTopic(device, "status", topic, len);
+  obj["payload_available"] = "online";
+  obj["payload_not_available"] = "offline";
+}
 void shadeDisco(const shade_disco_t &shade, JsonObject obj, char *topic, size_t len) {
   snprintf(topic, len, "%s/shades/%d", shade.rootTopic, shade.shadeId);
   obj["~"] = topic;
-  JsonObject dobj = obj["device"].to<JsonObject>();
-  dobj["hw_version"] = shade.fwVersion;
-  dobj["name"] = shade.hostname;
-  dobj["mf"] = "cjkas";
-  JsonArray arrids = dobj["identifiers"].to<JsonArray>();
-  snprintf(topic, len, "mqtt_espsomfyrts_%s", shade.serverId);
-  arrids.add(topic);
-  dobj["model"] = "ESPSomfy-RTS MQTT";
-  snprintf(topic, len, "%s/status", shade.rootTopic);
-  obj["availability_topic"] = topic;
-  obj["payload_available"] = "online";
-  obj["payload_not_available"] = "offline";
+  entityDevice(shade, obj, topic, len);
   obj["name"] = shade.name;
   snprintf(topic, len, "mqtt_%s_shade%d", shade.serverId, shade.shadeId);
   obj["unique_id"] = topic;
@@ -88,4 +97,25 @@ void shadeDisco(const shade_disco_t &shade, JsonObject obj, char *topic, size_t 
   }
   obj["enabled_by_default"] = true;
   shadeDiscoTopic(shade.discoTopic, shade.shadeId, isSwitch, topic, len);
+}
+void healthDisco(const device_disco_t &device, health_sensor_t sensor, JsonObject obj, char *topic, size_t len) {
+  const bool radio = sensor == health_sensor_t::radio;
+  const char *name = radio ? HEALTH_RADIO_TOPIC : HEALTH_ISSUE_TOPIC;
+  entityDevice(device, obj, topic, len);
+  obj["name"] = radio ? "Radio state" : "Last issue";
+  snprintf(topic, len, "mqtt_%s_%s", device.serverId, name);
+  obj["unique_id"] = topic;
+  obj["state_topic"] = deviceTopic(device, name, topic, len);
+  obj["entity_category"] = "diagnostic";
+  obj["icon"] = radio ? "mdi:radio-tower" : "mdi:alert-circle-outline";
+  if(radio) {
+    obj["device_class"] = "enum";
+    // radioHealthText() as the template leaves it.
+    JsonArray options = obj["options"].to<JsonArray>();
+    options.add("Healthy");
+    options.add("Not healthy");
+    options.add("Disabled");
+    obj["value_template"] = "{{ value | capitalize }}";
+  }
+  snprintf(topic, len, "%s/sensor/%s/%s/config", device.discoTopic, device.serverId, name);
 }

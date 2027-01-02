@@ -7,6 +7,8 @@ class MqttConnection {
   public:
     uint64_t lastConnect = 0;
     bool suspended = false;
+    // The last try to connect failed: only the first of them is an issue.
+    bool failed = false;
     char clientId[32] = {'\0'};
     bool begin();
     bool loop();

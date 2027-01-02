@@ -84,7 +84,8 @@
   TYPE(repeaters, 145, 'd', '-') \
   TYPE(settingsChanged, 146, 'd', '-') \
   TYPE(wifiNetworks, 147, 'd', '-') \
-  TYPE(radioState, 148, 'd', '-')
+  TYPE(radioState, 148, 'd', '-') \
+  TYPE(health, 149, 'd', '-')
 
 // Fields, in one dictionary for every type.  FIELD(name, key, kind, default):
 // kind is b bool (sent as 1/0), i integer, n number with a fraction, s string,
@@ -190,6 +191,10 @@
   FIELD(connected, "co", 'b', 0) \
   FIELD(speed, "sp", 'i', 0) \
   FIELD(fullDuplex, "fd", 'b', 0) \
+  /* health: issueAge is in seconds */ \
+  FIELD(radioHealth, "rh", 's', 0) \
+  FIELD(lastIssue, "lu", 's', 0) \
+  FIELD(issueAge, "ia", 'i', 0) \
   /* the frame and frequency scan feeds */ \
   FIELD(encKey, "ek", 'i', 0) \
   FIELD(rawCmd, "rw", 'i', 0) \

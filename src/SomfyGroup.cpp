@@ -1,5 +1,6 @@
 #include "esp_log.h"
 #include "Somfy.h"
+#include "IssueReport.h"
 #include "ModelEditor.h"
 
 static const char *TAG = "Somfy";
@@ -55,7 +56,10 @@ bool SomfyGroup::sendCommand(somfy_commands cmd, uint8_t repeat, uint8_t stepSiz
   if(this->bitLength == 0) this->bitLength = somfy.transceiver.config.type;
   // Leave the group and its shades alone if the radio didn't take the command.
   const send_result_t sent = this->sendCommandAfter(cmd, repeat, stepSize, 0);
-  if(!sent) return false;
+  if(!sent) {
+    reportShadeIssue(this->name, ISSUE_NOT_SENT, sent.why);
+    return false;
+  }
 
   switch(cmd) {
     case somfy_commands::My:

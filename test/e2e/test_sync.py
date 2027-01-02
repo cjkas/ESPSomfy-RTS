@@ -156,3 +156,12 @@ def test_record_fixtures(connect, recording):
     }
     with open(os.path.join(FIXTURES, "schema.json"), "w", encoding="utf-8") as f:
         json.dump(expanded, f, indent=1)
+
+
+def test_the_status_has_the_health(connect, schema):
+    c = connect(schema=schema.hash)
+    _, frames, _ = run_sync(c)
+    [status] = [schema.expand(s) for s in items(frames, schema, "status")]
+    assert status["radioHealth"] in ("healthy", "not healthy", "disabled")
+    # Left out when there was no issue since the device started.
+    assert "lastIssue" in status or "issueAge" not in status

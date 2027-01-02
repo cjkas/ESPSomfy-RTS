@@ -1,6 +1,7 @@
 #include <unity.h>
 #include <string>
 #include <vector>
+#include "DeviceHealth.h"
 #include "MqttDisco.h"
 #include "MqttTopics.h"
 #include "ShadeChanges.h"
@@ -198,6 +199,52 @@ static void test_deleting_a_group_clears_its_sun_sensor_topic() {
   TEST_ASSERT_FALSE(hasTopic(GROUP_TOPICS, GROUP_TOPIC_COUNT, "SunSensor"));
 }
 
+// Both health sensors are on the shades' device and follow its status.
+static void test_the_health_sensors_are_on_the_device() {
+  const shade_disco_t device = shade();
+  const struct { health_sensor_t sensor; const char *topic, *id, *state; } sensors[] = {
+    {health_sensor_t::radio, "homeassistant/sensor/abc123/radioState/config", "mqtt_abc123_radioState", "somfy/radioState"},
+    {health_sensor_t::issue, "homeassistant/sensor/abc123/lastIssue/config", "mqtt_abc123_lastIssue", "somfy/lastIssue"}
+  };
+  for(const auto &s : sensors) {
+    disco_t d;
+    healthDisco(device, s.sensor, d.doc.to<JsonObject>(), d.topic, sizeof(d.topic));
+    TEST_ASSERT_EQUAL_STRING(s.topic, d.topic);
+    TEST_ASSERT_EQUAL_STRING(s.id, d.doc["unique_id"]);
+    TEST_ASSERT_EQUAL_STRING(s.state, d.doc["state_topic"]);
+    TEST_ASSERT_EQUAL_STRING("diagnostic", d.doc["entity_category"]);
+    TEST_ASSERT_EQUAL_STRING("mqtt_espsomfyrts_abc123", d.doc["device"]["identifiers"][0]);
+    TEST_ASSERT_EQUAL_STRING("somfy/status", d.doc["availability_topic"]);
+  }
+}
+// Home Assistant refuses a state that isn't one of an enum's options.  The
+// template capitalizes what is published.
+static void test_the_radio_sensor_has_every_state_as_an_option() {
+  disco_t d;
+  healthDisco(shade(), health_sensor_t::radio, d.doc.to<JsonObject>(), d.topic, sizeof(d.topic));
+  TEST_ASSERT_EQUAL_STRING("enum", d.doc["device_class"]);
+  TEST_ASSERT_EQUAL_STRING("{{ value | capitalize }}", d.doc["value_template"]);
+  std::vector<std::string> options;
+  for(JsonVariant o : d.doc["options"].as<JsonArray>()) options.push_back(o.as<std::string>());
+  std::vector<std::string> states = {radioHealthText(true, radio_fault_t::none), radioHealthText(true, radio_fault_t::transmit), radioHealthText(false, radio_fault_t::none)};
+  for(std::string &state : states) state[0] = static_cast<char>(toupper(state[0]));
+  TEST_ASSERT_TRUE(options == states);
+}
+static void test_the_last_issue_is_plain_text() {
+  disco_t d;
+  healthDisco(shade(), health_sensor_t::issue, d.doc.to<JsonObject>(), d.topic, sizeof(d.topic));
+  TEST_ASSERT_FALSE(d.doc["device_class"].is<const char *>());
+  TEST_ASSERT_FALSE(d.doc["options"].is<JsonArray>());
+}
+static void test_health_topics_without_a_root_topic() {
+  shade_disco_t device = shade();
+  device.rootTopic = "";
+  disco_t d;
+  healthDisco(device, health_sensor_t::radio, d.doc.to<JsonObject>(), d.topic, sizeof(d.topic));
+  TEST_ASSERT_EQUAL_STRING("radioState", d.doc["state_topic"]);
+  TEST_ASSERT_EQUAL_STRING("status", d.doc["availability_topic"]);
+}
+
 int main(int argc, char **argv) {
   UNITY_BEGIN();
   RUN_TEST(test_a_roller_is_a_cover_under_the_discovery_topic);
@@ -213,5 +260,9 @@ int main(int argc, char **argv) {
   RUN_TEST(test_the_config_topic_of_each_kind);
   RUN_TEST(test_deleting_a_shade_clears_every_state_topic_the_broker_keeps);
   RUN_TEST(test_deleting_a_group_clears_its_sun_sensor_topic);
+  RUN_TEST(test_the_health_sensors_are_on_the_device);
+  RUN_TEST(test_the_radio_sensor_has_every_state_as_an_option);
+  RUN_TEST(test_the_last_issue_is_plain_text);
+  RUN_TEST(test_health_topics_without_a_root_topic);
   return UNITY_END();
 }

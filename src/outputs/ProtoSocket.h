@@ -6,6 +6,7 @@
 #include "ShadeRequests.h"
 #include "ProtoFrame.h"
 
+struct device_health_t;
 class SomfyShade;
 class SomfyGroup;
 class SomfyRoom;
@@ -42,6 +43,8 @@ class ProtoSocket {
     void settingsChanged(uint32_t savedBy, const char *section);
     // radioState, to every client: whether the radio works, and why not.
     void radioState(bool enabled, bool ready, const char *error);
+    // health, to every client: whether the radio works, and the last issue.
+    void health(const device_health_t &health);
     // Closes every client, as a security save does: their tokens may no
     // longer be good, or they had none.  savedBy is closed once its reply has
     // gone, so it reads its new token first.

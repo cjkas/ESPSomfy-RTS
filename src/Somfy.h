@@ -174,6 +174,7 @@ class SomfyShade : public SomfyRemote, public ShadeSettings, private MotorLink, 
     void onCommand(somfy_commands cmd, const char *source, uint32_t sourceAddress) override { this->emitCommand(cmd, source, sourceAddress); }
     void onSaveWanted() override;
     void onSensorFlags() override;
+    void onIssue(const char *what) override;
     ShadeBehaviour behaviour{*this, *this, this->lastFrame, *this, *this, this->shadeId, this->name};
 };
 class SomfyGroup : public SomfyRemote {

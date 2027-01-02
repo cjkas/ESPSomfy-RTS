@@ -21,6 +21,13 @@
     padding: 8px 10px;
     border-radius: 5px;
 }
+.device-health {
+    font-size: 14px;
+    padding-top: 10px;
+    padding-left: 37px;
+}
+.device-health .health-label { color: #00bcd4; }
+.device-health .not-healthy { color: #c62828; font-weight: bold; }
 .firmware-message {
     text-align:center;
     font-weight:bold;

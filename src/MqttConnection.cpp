@@ -9,6 +9,7 @@
 #include "Somfy.h"
 #include "LoopQueue.h"
 #include "ESPNetwork.h"
+#include "IssueReport.h"
 #include "Utils.h"
 
 static const char *TAG = "MQTT";
@@ -87,16 +88,20 @@ bool MqttConnection::connect() {
         this->publish("firmware", settings.fwVersion.name, true);
         this->publish("serverId", settings.serverId, true);
         this->publish("mac", net.mac.c_str());
+        publishHealth();
         somfy.publish();
         for(const char *topic : MQTT_COMMAND_TOPICS) this->subscribe(topic);
         mqttClient.setCallback(MqttConnection::receive);
         ESP_LOGI(TAG, "MQTT Startup Completed");
         resetTaskWdt();
         this->lastConnect = millis();
+        this->failed = false;
         return true;
       }
       else {
         ESP_LOGE(TAG, "MQTT Connection failed for: %d", mqttClient.state());
+        if(!this->failed) reportIssue("No connection to the MQTT broker (error %d): check its settings", mqttClient.state());
+        this->failed = true;
         this->lastConnect = millis();
         return false;
       }

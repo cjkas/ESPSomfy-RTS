@@ -74,10 +74,12 @@ struct FakeEvents : ShadeEvents {
   std::vector<Command> commands;
   int saves = 0;
   int sensorFlags = 0;
+  std::vector<std::string> issues;
   void onChanged(uint16_t bits) override { this->changed |= bits; }
   void onCommand(somfy_commands cmd, const char *source, uint32_t) override { this->commands.push_back({cmd, source}); }
   void onSaveWanted() override { this->saves++; }
   void onSensorFlags() override { this->sensorFlags++; }
+  void onIssue(const char *what) override { this->issues.push_back(what); }
 };
 
 // A shade with its settings, link and events, and a clock.
@@ -1064,6 +1066,51 @@ static void test_restore_set_position_and_clear_tilt() {
   TEST_ASSERT_EQUAL_FLOAT(-1.0f, r.st().myTiltPos);
 }
 
+/*********************************************************************
+ * What people are told
+ ********************************************************************/
+static void assertIssues(const Rig &r, std::vector<std::string> expected) { TEST_ASSERT_TRUE(r.events.issues == expected); }
+static void test_a_lost_stop_is_an_issue() {
+  Rig dropped;
+  dropped.b.moveToTarget(40, -1, dropped.now);
+  dropped.onAir();
+  dropped.run(4100);
+  assertIssues(dropped, {});
+  dropped.event(tx_event_t::dropped, dropped.lastSent().ticket);
+  assertIssues(dropped, {ISSUE_STOP});
+  Rig refused;
+  refused.b.moveToTarget(40, -1, refused.now);
+  refused.onAir();
+  refused.run(3900);
+  refused.link.refuseNext = true;
+  refused.run(200);
+  assertIssues(refused, {ISSUE_STOP});
+}
+static void test_a_lost_favorite_is_an_issue() {
+  for(tx_event_t end : {tx_event_t::dropped, tx_event_t::aborted}) {
+    Rig r;
+    r.b.restore(30, 0, 70, -1);
+    r.b.setMyPosition(30, -1, r.now);
+    if(end == tx_event_t::aborted) r.onAir();
+    r.event(end, r.lastSent().ticket);
+    assertIssues(r, {ISSUE_FAVORITE});
+  }
+  Rig refused;
+  refused.b.restore(30, 0, 70, -1);
+  refused.link.refuseNext = true;
+  TEST_ASSERT_FALSE(refused.b.setMyPosition(30, -1, refused.now));
+  assertIssues(refused, {ISSUE_FAVORITE});
+}
+static void test_a_move_that_went_out_is_no_issue() {
+  Rig r;
+  r.b.moveToTarget(40, -1, r.now);
+  r.onAir();
+  r.run(4100);
+  r.onAir();
+  r.run(1000);
+  assertIssues(r, {});
+}
+
 int main(int argc, char **argv) {
   UNITY_BEGIN();
   RUN_TEST(test_down_waits_for_the_radio_then_travels);
@@ -1132,5 +1179,8 @@ int main(int argc, char **argv) {
   RUN_TEST(test_garage_my_toggles_open_and_shut);
   RUN_TEST(test_travel_across_the_millis_wrap);
   RUN_TEST(test_restore_set_position_and_clear_tilt);
+  RUN_TEST(test_a_lost_stop_is_an_issue);
+  RUN_TEST(test_a_lost_favorite_is_an_issue);
+  RUN_TEST(test_a_move_that_went_out_is_no_issue);
   return UNITY_END();
 }

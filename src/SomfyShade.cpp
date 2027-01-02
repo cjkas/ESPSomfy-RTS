@@ -1,6 +1,7 @@
 #include <Preferences.h>
 #include "esp_log.h"
 #include "Somfy.h"
+#include "IssueReport.h"
 
 static const char *TAG = "Somfy";
 
@@ -101,7 +102,11 @@ void SomfyShade::processWaitingFrame() { this->behaviour.onWaitingFrame(millis()
 void SomfyShade::processInternalCommand(somfy_commands cmd, uint8_t repeat, uint32_t ticket) { this->behaviour.onGroupCommand(cmd, repeat, ticket, millis()); }
 void SomfyShade::checkMovement() { this->behaviour.tick(millis()); }
 void SomfyShade::markTxPending(uint32_t ticket) { this->behaviour.onTxQueued(ticket, millis()); }
-void SomfyShade::processTxEvent(const somfy_tx_event_t &evt) { this->behaviour.onTxEvent(evt); }
+void SomfyShade::processTxEvent(const somfy_tx_event_t &evt) {
+  // First, so a stop or favorite that was lost, which says more, replaces it.
+  if(evt.remoteAddress == this->getRemoteAddress()) reportTxIssue(this->name, evt);
+  this->behaviour.onTxEvent(evt);
+}
 bool SomfyShade::sendCommand(somfy_commands cmd) { return this->sendCommand(cmd, this->repeats); }
 bool SomfyShade::sendCommand(somfy_commands cmd, uint8_t repeat, uint8_t stepSize) {
   // This sendCommand function will always be called externally. sendCommand at the remote level
@@ -116,8 +121,11 @@ bool SomfyShade::setMyPosition(int8_t pos, int8_t tilt) { return this->behaviour
 bool SomfyShade::moveToMyPosition() { return this->behaviour.moveToMyPosition(millis()); }
 void SomfyShade::setPosition(float pos, float tilt) { this->behaviour.setPosition(pos, tilt); }
 send_result_t SomfyShade::send(somfy_commands cmd, uint8_t repeat, uint8_t stepSize, uint16_t delayMs, bool priority, uint16_t stopWaitMs) {
-  return SomfyRemote::sendCommandAfter(cmd, repeat, stepSize, delayMs, priority, true, stopWaitMs);
+  const send_result_t result = SomfyRemote::sendCommandAfter(cmd, repeat, stepSize, delayMs, priority, true, stopWaitMs);
+  if(!result) reportShadeIssue(this->name, ISSUE_NOT_SENT, result.why);
+  return result;
 }
+void SomfyShade::onIssue(const char *what) { reportShadeIssue(this->name, what, somfy.transceiver.refusalText()); }
 void SomfyShade::onSaveWanted() { somfy.isDirty = true; }
 void SomfyShade::onSensorFlags() { somfy.updateGroupFlags(); }
 bool SomfyShade::save() {
