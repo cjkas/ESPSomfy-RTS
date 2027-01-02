@@ -62,16 +62,17 @@ class ProtoViews {
         return config.radioError || 'Radio Not Initialized';
     }
     // The device's health from the model's status, which came ms ago: the
-    // radio's state, the last issue, its severity and how long ago that was.  null for
+    // radio's state, the last issue, its severity, how long ago that was and
+    // when, in epoch seconds or 0 while the device has no clock.  null for
     // firmware that doesn't send it.
     static health(status, ms) {
         if (!status.radioHealth) return null;
         const radio = status.radioHealth.charAt(0).toUpperCase() + status.radioHealth.slice(1);
         const healthy = status.radioHealth !== 'not healthy';
-        if (!status.lastIssue) return { radio: radio, healthy: healthy, issue: 'None', severity: '', ago: '' };
+        if (!status.lastIssue) return { radio: radio, healthy: healthy, issue: 'None', severity: '', ago: '', time: 0 };
         return { radio: radio, healthy: healthy, issue: status.lastIssue,
             severity: status.issueSeverity,
-            ago: ProtoViews.ago(status.issueAge + Math.floor(ms / 1000)) };
+            ago: ProtoViews.ago(status.issueAge + Math.floor(ms / 1000)), time: status.issueTime || 0 };
     }
     static ago(seconds) {
         if (seconds < 60) return 'just now';

@@ -235,8 +235,17 @@ static void test_the_last_issue_is_plain_text() {
   healthDisco(shade(), health_sensor_t::issue, d.doc.to<JsonObject>(), d.topic, sizeof(d.topic));
   TEST_ASSERT_FALSE(d.doc["device_class"].is<const char *>());
   TEST_ASSERT_FALSE(d.doc["options"].is<JsonArray>());
-  TEST_ASSERT_EQUAL_STRING("somfy/lastIssueSeverity", d.doc["json_attributes_topic"]);
-  TEST_ASSERT_EQUAL_STRING("{{ {'severity': value} | tojson }}", d.doc["json_attributes_template"]);
+  TEST_ASSERT_EQUAL_STRING("somfy/lastIssueDetails", d.doc["json_attributes_topic"]);
+}
+// Home Assistant takes its keys as the sensor's attributes.
+static void test_the_issue_details_are_json() {
+  char buff[64];
+  issueDetails(buff, sizeof(buff), "warning", 4294967295u);
+  TEST_ASSERT_EQUAL_STRING("{\"severity\":\"warning\",\"time\":4294967295}", buff);
+  issueDetails(buff, sizeof(buff), "error", 0);
+  TEST_ASSERT_EQUAL_STRING("{\"severity\":\"error\"}", buff);
+  issueDetails(buff, sizeof(buff), "", 0);
+  TEST_ASSERT_EQUAL_STRING("{\"severity\":\"none\"}", buff);
 }
 // The device then publishes and listens on shades/3/..., without a slash ahead.
 static void test_a_cover_without_a_root_topic() {
@@ -274,6 +283,7 @@ int main(int argc, char **argv) {
   RUN_TEST(test_the_health_sensors_are_on_the_device);
   RUN_TEST(test_the_radio_sensor_has_every_state_as_an_option);
   RUN_TEST(test_the_last_issue_is_plain_text);
+  RUN_TEST(test_the_issue_details_are_json);
   RUN_TEST(test_a_cover_without_a_root_topic);
   RUN_TEST(test_health_topics_without_a_root_topic);
   return UNITY_END();

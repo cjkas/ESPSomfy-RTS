@@ -154,7 +154,7 @@ ProtoModel.FIELDS = {
     memory: ['freeHeap', 'maxHeap', 'minHeap', 'totalHeap', 'uptime', 'loopRate', 'loopMaxUs'],
     wifi: ['ssid', 'strength', 'channel'],
     ethernet: ['connected', 'speed', 'fullDuplex'],
-    health: ['radioHealth', 'lastIssue', 'issueAge', 'issueSeverity']
+    health: ['radioHealth', 'lastIssue', 'issueAge', 'issueSeverity', 'issueTime']
 };
 ProtoModel.FIELDS.shade = ProtoModel.FIELDS.shadeState.concat(['roomId', 'name', 'remoteAddress', 'upTime', 'downTime',
     'tiltTime', 'stepSize', 'paired', 'tiltType', 'shadeType', 'bitLength', 'proto', 'flipCommands', 'flipPosition',

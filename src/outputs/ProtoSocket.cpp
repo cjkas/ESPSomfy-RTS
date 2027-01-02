@@ -130,6 +130,7 @@ static void writeHealth(ProtoWriter &w, const device_health_t &health) {
   w.add(proto_field_t::lastIssue, (const char *)health.issue);
   w.add(proto_field_t::issueSeverity, health.severity);
   w.add(proto_field_t::issueAge, health.issueAge);
+  w.add(proto_field_t::issueTime, health.issueTime);
 }
 class LiveSource : public SyncSource {
   public:
@@ -454,6 +455,11 @@ void ProtoSocket::end() { ws.closeAll(1001, "Restarting"); }
 bool ProtoSocket::hasClients() const {
   for(const proto_slot_t &s : slots)
     if(s.clientId.load()) return true;
+  return false;
+}
+bool ProtoSocket::hasSynced() const {
+  for(const proto_slot_t &s : slots)
+    if(slotSynced(s)) return true;
   return false;
 }
 bool ProtoSocket::sending() const { return onLoopTask() && this->hasClients(); }

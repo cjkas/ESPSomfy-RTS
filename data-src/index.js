@@ -466,7 +466,9 @@ function showHealth(status) {
     severity.textContent = { error: 'Error', warning: 'Warning' }[health.severity] || '';
     severity.className = health.severity ? `issue-${health.severity}` : '';
     // As text: it can hold a shade's name.
-    document.getElementById('spanLastIssue').textContent = health.ago ? `${health.issue} (${health.ago})` : health.issue;
+    let issue = document.getElementById('spanLastIssue');
+    issue.title = health.time ? new Date(health.time * 1000).toLocaleString() : '';
+    issue.textContent = health.ago ? `${health.issue} (${health.ago})` : health.issue;
 }
 function showStatus(status) {
     showHealth(status);

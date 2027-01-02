@@ -15,20 +15,32 @@ const char *issueSeverityText(issue_severity_t severity) {
   }
 }
 
-bool LastIssue::report(issue_severity_t severity, const char *text, uint32_t nowS) {
+bool IssueBuffer::report(issue_severity_t severity, const char *text, uint32_t nowS) {
   if(!text || !text[0]) return false;
-  const bool same = severity == this->level && strncmp(this->issue, text, sizeof(this->issue) - 1) == 0;
+  const issue_t &newest = this->last();
+  const bool same = severity == newest.severity && strncmp(newest.text, text, sizeof(newest.text) - 1) == 0;
   const bool repeated = same && nowS - this->lastReport < ISSUE_REPEAT_S;
   this->lastReport = nowS;
   if(repeated) return false;
-  if(!same) {
-    strncpy(this->issue, text, sizeof(this->issue) - 1);
-    this->issue[sizeof(this->issue) - 1] = '\0';
-  }
-  this->level = severity;
-  this->since = nowS;
-  this->count++;
+  issue_t &issue = this->issues[this->count % ISSUE_BUFFER];
+  strncpy(issue.text, text, sizeof(issue.text) - 1);
+  issue.text[sizeof(issue.text) - 1] = '\0';
+  issue.severity = severity;
+  issue.at = nowS;
+  issue.epoch = 0;
+  issue.number = ++this->count;
   return true;
+}
+void IssueBuffer::clockIs(uint32_t epoch, uint32_t nowS) {
+  for(issue_t &issue : this->issues)
+    if(issue.number != 0 && issue.epoch == 0) issue.epoch = epoch - (nowS - issue.at);
+}
+const issue_t *IssueBuffer::waiting(issue_receiver_t receiver) const {
+  uint32_t number = this->sentUpTo[static_cast<uint8_t>(receiver)] + 1;
+  if(number > this->count) return nullptr;
+  // The ones before it were replaced.
+  if(this->count - number >= ISSUE_BUFFER) number = this->count - ISSUE_BUFFER + 1;
+  return &this->issues[(number - 1) % ISSUE_BUFFER];
 }
 
 void shadeIssueText(char *buff, size_t size, const char *name, const char *what, const char *why) {

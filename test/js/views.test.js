@@ -226,8 +226,8 @@ test('the second frame must come within the window', () => {
 });
 
 test('the health says how long ago the last issue was', () => {
-    const at = (age, ms) => ProtoViews.health({ radioHealth: 'not healthy', lastIssue: 'Gone', issueSeverity: 'warning', issueAge: age }, ms);
-    assert.deepEqual(at(0, 0), { radio: 'Not healthy', healthy: false, issue: 'Gone', severity: 'warning', ago: 'just now' });
+    const at = (age, ms) => ProtoViews.health({ radioHealth: 'not healthy', lastIssue: 'Gone', issueSeverity: 'warning', issueAge: age, issueTime: 1800000000 }, ms);
+    assert.deepEqual(at(0, 0), { radio: 'Not healthy', healthy: false, issue: 'Gone', severity: 'warning', ago: 'just now', time: 1800000000 });
     assert.equal(at(30, 30000).ago, '1 min ago');
     assert.equal(at(3599, 0).ago, '59 min ago');
     assert.equal(at(7200, 0).ago, '2 h ago');
@@ -237,7 +237,7 @@ test('the health says how long ago the last issue was', () => {
 
 test('without an issue the health says so, and a disabled radio is no problem', () => {
     assert.deepEqual(ProtoViews.health({ radioHealth: 'healthy', lastIssue: '', issueAge: 0 }, 99999),
-        { radio: 'Healthy', healthy: true, issue: 'None', severity: '', ago: '' });
+        { radio: 'Healthy', healthy: true, issue: 'None', severity: '', ago: '', time: 0 });
     assert.equal(ProtoViews.health({ radioHealth: 'disabled', lastIssue: '', issueAge: 0 }, 0).healthy, true);
 });
 

@@ -26,24 +26,40 @@ enum class issue_severity_t : uint8_t { none, warning, error };
 // "error", "warning", or "" when there is no issue.
 const char *issueSeverityText(issue_severity_t severity);
 
-// The last issue and when it happened.  Times are seconds since boot.
-class LastIssue {
+// How many issues wait for a receiver that can't be reached.
+#define ISSUE_BUFFER 5
+// Who the issues are sent to.  Each gets every one of them once, in order.
+enum class issue_receiver_t : uint8_t { sockets, mqtt };
+#define ISSUE_RECEIVERS 2
+struct issue_t {
+  char text[ISSUE_SIZE] = "";  // "" for none.
+  issue_severity_t severity = issue_severity_t::none;
+  uint32_t at = 0;             // Seconds since boot.
+  uint32_t epoch = 0;          // The same as epoch seconds, 0 until the clock is set.
+  uint32_t number = 0;         // Counts up from 1.
+};
+// The last issues.  One waits until every receiver has it; when more than
+// ISSUE_BUFFER do, the oldest is lost.  The newest stays after it was sent.
+// Times are seconds since boot.  Not thread safe.
+class IssueBuffer {
   public:
-    // False when it is the issue already shown.
+    // False when it is the newest issue coming back (ISSUE_REPEAT_S).
     bool report(issue_severity_t severity, const char *text, uint32_t nowS);
-    // "" when there was none since boot.
-    const char *text() const { return this->issue; }
-    issue_severity_t severity() const { return this->level; }
-    // Seconds since it happened, 0 when there was none.
-    uint32_t age(uint32_t nowS) const { return this->issue[0] ? nowS - this->since : 0; }
-    // Changes with every issue that is new.
-    uint32_t version() const { return this->count; }
+    // The newest, without a text when there was none since boot.
+    const issue_t &last() const { return this->issues[this->count ? (this->count - 1) % ISSUE_BUFFER : 0]; }
+    // Dates the issues from before the clock was set.
+    void clockIs(uint32_t epoch, uint32_t nowS);
+    // The oldest issue the receiver has yet to get, nullptr for none.
+    const issue_t *waiting(issue_receiver_t receiver) const;
+    // The receiver has the issue with that number.
+    void sent(issue_receiver_t receiver, uint32_t number) { this->sentUpTo[static_cast<uint8_t>(receiver)] = number; }
+    // Nothing waits for a receiver that is turned off.
+    void skip(issue_receiver_t receiver) { this->sent(receiver, this->count); }
   private:
-    char issue[ISSUE_SIZE] = "";
-    issue_severity_t level = issue_severity_t::none;
-    uint32_t since = 0;
+    issue_t issues[ISSUE_BUFFER];
+    uint32_t count = 0;  // The newest one's number.
     uint32_t lastReport = 0;
-    uint32_t count = 0;
+    uint32_t sentUpTo[ISSUE_RECEIVERS] = {};
 };
 
 // An issue about a shade or group: "Kitchen: command not sent".  why, a text

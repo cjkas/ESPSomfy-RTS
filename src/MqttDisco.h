@@ -30,15 +30,18 @@ void shadeDiscoTopic(const char *discoTopic, uint8_t shadeId, bool isSwitch, cha
 void shadeDisco(const shade_disco_t &shade, JsonObject obj, char *topic, size_t len);
 
 // The device's health (DeviceHealth.h): a sensor for the radio and one for the
-// last issue, on the same device as the shades.  The issue's severity has a
-// topic of its own and is an attribute of the issue's sensor.
+// last issue, on the same device as the shades.  The issue's severity and
+// time have a topic of their own and are attributes of the issue's sensor.
 #define HEALTH_RADIO_TOPIC "radioState"
 #define HEALTH_ISSUE_TOPIC "lastIssue"
-#define HEALTH_SEVERITY_TOPIC "lastIssueSeverity"
-#define HEALTH_NO_SEVERITY "none"
+#define HEALTH_DETAILS_TOPIC "lastIssueDetails"
 // What lastIssue says when there is none.  Not "None", which Home Assistant
 // takes for an unknown state.
 #define HEALTH_NO_ISSUE "No issues"
+// The payload of lastIssueDetails: {"severity":"error","time":1798891200}.
+// severity is issueSeverityText(), "none" without an issue.  time is in epoch
+// seconds and left out while it is 0: the clock wasn't set yet.
+void issueDetails(char *buff, size_t len, const char *severity, uint32_t time);
 enum class health_sensor_t : uint8_t { radio, issue };
 // Fills obj with the sensor's config and topic with where it goes:
 // <discoTopic>/sensor/<serverId>/<topic>/config.

@@ -29,6 +29,7 @@ struct proto_slot_t {
   uint32_t loopId = 0;               // the client loop() is serving here
   sync_cursor_t cur;
   bool awaitingNext = false;
+  bool synced = false;               // it has had a whole sync
   uint32_t sentAt = 0;
 };
 
@@ -52,6 +53,9 @@ enum class sync_step_t : uint8_t {
 sync_step_t nextSyncStep(proto_slot_t &slot, uint32_t now);
 // loop(): a sync frame went out, and more follow while slot.cur is active.
 void syncFrameSent(proto_slot_t &slot, uint32_t now);
+// loop(): whether the slot has a client that had its sync, so that it knows
+// what an event is about.
+bool slotSynced(const proto_slot_t &slot);
 // loop(): what the slot's client asked for, provided it is still the client
 // seenId that loop() read.  When another client took the slot in between,
 // what it asked for stays for the next pass and 0 is returned.

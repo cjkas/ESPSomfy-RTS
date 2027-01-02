@@ -191,11 +191,12 @@
   FIELD(connected, "co", 'b', 0) \
   FIELD(speed, "sp", 'i', 0) \
   FIELD(fullDuplex, "fd", 'b', 0) \
-  /* health: issueAge is in seconds */ \
+  /* health: issueAge is in seconds, issueTime in epoch seconds */ \
   FIELD(radioHealth, "rh", 's', 0) \
   FIELD(lastIssue, "lu", 's', 0) \
   FIELD(issueAge, "ia", 'i', 0) \
   FIELD(issueSeverity, "iv", 's', 0) \
+  FIELD(issueTime, "it", 'i', 0) \
   /* the frame and frequency scan feeds */ \
   FIELD(encKey, "ek", 'i', 0) \
   FIELD(rawCmd, "rw", 'i', 0) \

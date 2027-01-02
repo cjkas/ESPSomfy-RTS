@@ -99,6 +99,11 @@ void shadeDisco(const shade_disco_t &shade, JsonObject obj, char *topic, size_t 
   obj["enabled_by_default"] = true;
   shadeDiscoTopic(shade.discoTopic, shade.shadeId, isSwitch, topic, len);
 }
+void issueDetails(char *buff, size_t len, const char *severity, uint32_t time) {
+  if(!severity[0]) severity = "none";
+  if(time) snprintf(buff, len, "{\"severity\":\"%s\",\"time\":%lu}", severity, (unsigned long)time);
+  else snprintf(buff, len, "{\"severity\":\"%s\"}", severity);
+}
 void healthDisco(const device_disco_t &device, health_sensor_t sensor, JsonObject obj, char *topic, size_t len) {
   const bool radio = sensor == health_sensor_t::radio;
   const char *name = radio ? HEALTH_RADIO_TOPIC : HEALTH_ISSUE_TOPIC;
@@ -119,8 +124,7 @@ void healthDisco(const device_disco_t &device, health_sensor_t sensor, JsonObjec
     obj["value_template"] = "{{ value | capitalize }}";
   }
   else {
-    obj["json_attributes_topic"] = deviceTopic(device, HEALTH_SEVERITY_TOPIC, topic, len);
-    obj["json_attributes_template"] = "{{ {'severity': value} | tojson }}";
+    obj["json_attributes_topic"] = deviceTopic(device, HEALTH_DETAILS_TOPIC, topic, len);
   }
   snprintf(topic, len, "%s/sensor/%s/%s/config", device.discoTopic, device.serverId, name);
 }

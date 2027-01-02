@@ -75,6 +75,8 @@ class ProtoSocket {
     bool subscribed(proto_feed_t feed) const;
     ProtoWriter beginFeed(proto_type_t type);
     void endFeed(proto_feed_t feed);
+    // Whether a client has had its sync, for what must not go out to nobody.
+    bool hasSynced() const;
     static void wsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client, AwsEventType type, void *arg, uint8_t *data, size_t len);
   private:
     // On loop()'s task, with a client to send to: nothing is formatted for
